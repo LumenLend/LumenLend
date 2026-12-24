@@ -63,6 +63,7 @@ WASM[ltoken]="ltoken.wasm"
 WASM[interest_rate_model]="interest_rate_model.wasm"
 WASM[liquidation_engine]="liquidation_engine.wasm"
 WASM[price_oracle]="price_oracle.wasm"
+WASM[swap_adapter]="swap_adapter.wasm"
 
 # --------------------------------------------------------------- helpers ----
 
@@ -221,6 +222,19 @@ invoke "${LIQUIDATION_ENGINE_CONTRACT_ID}" \
 invoke "${LENDING_POOL_CONTRACT_ID}" \
   set_liquidation_engine \
   --engine "${LIQUIDATION_ENGINE_CONTRACT_ID}"
+
+# SwapAdapter: optional Soroswap/Phoenix router wiring if DEX_ROUTER_CONTRACT_ID is set.
+if [[ -n "${DEX_ROUTER_CONTRACT_ID:-}" ]]; then
+  SWAP_ADAPTER_CONTRACT_ID="${SWAP_ADAPTER_CONTRACT_ID:-$(deploy_contract "swap_adapter")}"
+  write_env "SWAP_ADAPTER_CONTRACT_ID" "${SWAP_ADAPTER_CONTRACT_ID}"
+  invoke "${SWAP_ADAPTER_CONTRACT_ID}" \
+    initialize \
+    --admin "${ADMIN_ADDRESS}" \
+    --router "${DEX_ROUTER_CONTRACT_ID}"
+  invoke "${LIQUIDATION_ENGINE_CONTRACT_ID}" \
+    set_swap_adapter \
+    --adapter "${SWAP_ADAPTER_CONTRACT_ID}"
+fi
 
 # --------------------------------------------------------------- summary ----
 

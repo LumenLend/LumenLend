@@ -6,6 +6,7 @@ members = [
     "contracts/interest_rate_model",
     "contracts/liquidation_engine",
     "contracts/price_oracle",
+    "contracts/swap_adapter",
 ]
 
 [workspace.package]
