@@ -109,6 +109,26 @@ pub trait LendingPoolTrait {
         collateral_amount: i128,
     );
 
+    /// Seize underlying collateral to `recipient` for swap-assisted liquidation.
+    /// Callable only by the registered LiquidationEngine.
+    fn flash_seize_collateral(
+        env: Env,
+        borrower: Address,
+        collateral_asset: Address,
+        collateral_amount: i128,
+        recipient: Address,
+    );
+
+    /// Settle repaid debt from `payer` during swap-assisted liquidation.
+    /// Callable only by the registered LiquidationEngine.
+    fn settle_liquidation_debt(
+        env: Env,
+        payer: Address,
+        borrower: Address,
+        debt_asset: Address,
+        debt_amount: i128,
+    );
+
     /// Returns a user's outstanding borrow for an asset in the default pool.
     fn get_user_borrow(env: Env, user: Address, asset: Address) -> i128;
 
@@ -310,6 +330,40 @@ impl LendingPoolTrait for LendingPool {
             debt_amount,
             collateral_amount,
         );
+    }
+
+    fn flash_seize_collateral(
+        env: Env,
+        borrower: Address,
+        collateral_asset: Address,
+        collateral_amount: i128,
+        recipient: Address,
+    ) {
+        let engine = storage::read_liquidation_engine(&env)
+            .expect("LendingPool: liquidation engine not set");
+        engine.require_auth();
+
+        health::flash_seize_collateral(
+            &env,
+            &borrower,
+            &collateral_asset,
+            collateral_amount,
+            &recipient,
+        );
+    }
+
+    fn settle_liquidation_debt(
+        env: Env,
+        payer: Address,
+        borrower: Address,
+        debt_asset: Address,
+        debt_amount: i128,
+    ) {
+        let engine = storage::read_liquidation_engine(&env)
+            .expect("LendingPool: liquidation engine not set");
+        engine.require_auth();
+
+        health::settle_liquidation_debt(&env, &payer, &borrower, &debt_asset, debt_amount);
     }
 
     fn get_user_borrow(env: Env, user: Address, asset: Address) -> i128 {

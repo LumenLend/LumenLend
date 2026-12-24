@@ -148,3 +148,64 @@ fn test_close_factor_caps_liquidation_amount() {
     // Only 50% of the debt (20 USDC) is allowed to be repaid.
     assert_eq!(lp.get_user_borrow(&borrower, &usdc), 20 * SCALE);
 }
+
+#[soroban_sdk::contract]
+pub struct MockSwapAdapter;
+
+#[soroban_sdk::contractimpl]
+impl MockSwapAdapter {
+    /// Simulates a 4:1 XLM -> USDC swap (at $0.25/XLM, 42 XLM = 10.5 USDC).
+    pub fn swap(
+        env: Env,
+        from: Address,
+        token_in: Address,
+        token_out: Address,
+        amount_in: i128,
+        min_amount_out: i128,
+    ) -> i128 {
+        let in_client = MockTokenClient::new(&env, &token_in);
+        in_client.transfer(&from, &env.current_contract_address(), &amount_in);
+
+        let out_amount = amount_in / 4;
+        assert!(out_amount >= min_amount_out, "MockSwapAdapter: slippage");
+
+        let out_client = MockTokenClient::new(&env, &token_out);
+        out_client.transfer(&env.current_contract_address(), &from, &out_amount);
+        out_amount
+    }
+}
+
+#[test]
+fn test_swap_assisted_liquidation_zero_debt_balance() {
+    let env = Env::default();
+    let (lp, engine, _oracle, borrower, _liquidator, xlm, usdc) = scenario(&env, true);
+    env.mock_all_auths();
+
+    // Deploy MockSwapAdapter and fund it with USDC liquidity (like an AMM/SDEX pool).
+    let adapter_id = env.register_contract(None, MockSwapAdapter);
+    let usdc_token = MockTokenClient::new(&env, &usdc);
+    usdc_token.mint(&adapter_id, &(100 * SCALE));
+    engine.set_swap_adapter(&adapter_id);
+
+    // Liquidator starts with ZERO USDC balance.
+    let zero_balance_liquidator = Address::generate(&env);
+    assert_eq!(usdc_token.balance(&zero_balance_liquidator), 0);
+
+    let debt_before = lp.get_user_borrow(&borrower, &usdc);
+    // Liquidate 10 USDC of debt via swap: 42 XLM seized -> swapped to 10.5 USDC -> 10 USDC repaid -> 0.5 USDC profit!
+    let profit = engine.liquidate_with_swap(
+        &zero_balance_liquidator,
+        &borrower,
+        &usdc,
+        &xlm,
+        &(10 * SCALE),
+        &(10 * SCALE),
+    );
+
+    assert_eq!(profit, 500_000_000_000_000_000i128); // 0.5 USDC
+    assert_eq!(
+        usdc_token.balance(&zero_balance_liquidator),
+        500_000_000_000_000_000i128
+    );
+    assert_eq!(debt_before - lp.get_user_borrow(&borrower, &usdc), 10 * SCALE);
+}

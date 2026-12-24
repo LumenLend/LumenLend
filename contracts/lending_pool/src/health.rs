@@ -237,3 +237,108 @@ pub fn execute_liquidation(
         collateral_amount,
     );
 }
+
+/// Seize `collateral_amount` of `collateral_asset` from `borrower` and transfer
+/// the underlying tokens to `recipient` (for swap-assisted liquidation).
+pub fn flash_seize_collateral(
+    env: &Env,
+    borrower: &Address,
+    collateral_asset: &Address,
+    collateral_amount: i128,
+    recipient: &Address,
+) {
+    if collateral_amount <= 0 {
+        panic!("flash_seize_collateral: amount must be positive");
+    }
+
+    accrue_interest_in_pool(env, DEFAULT_POOL_ID, collateral_asset);
+
+    let config = storage::read_pool_asset_config(env, DEFAULT_POOL_ID, collateral_asset)
+        .expect("Collateral asset not found");
+    let mut state = storage::read_pool_asset_state(env, DEFAULT_POOL_ID, collateral_asset)
+        .expect("Collateral asset state not found");
+
+    let borrower_scaled =
+        storage::get_pool_user_deposit(env, DEFAULT_POOL_ID, borrower, collateral_asset);
+    let borrower_actual = from_scaled(borrower_scaled, state.deposit_index);
+    if borrower_actual < collateral_amount {
+        panic!("flash_seize_collateral: exceeds borrower deposit");
+    }
+
+    let available_liquidity = state.total_deposits - state.total_borrows;
+    if available_liquidity < collateral_amount {
+        panic!("flash_seize_collateral: insufficient pool liquidity");
+    }
+
+    if collateral_amount == borrower_actual {
+        storage::set_pool_user_deposit(env, DEFAULT_POOL_ID, borrower, collateral_asset, 0);
+    } else {
+        let scaled_seize = to_scaled(collateral_amount, state.deposit_index);
+        storage::set_pool_user_deposit(
+            env,
+            DEFAULT_POOL_ID,
+            borrower,
+            collateral_asset,
+            borrower_scaled.saturating_sub(scaled_seize),
+        );
+    }
+
+    state.total_deposits = state.total_deposits.saturating_sub(collateral_amount);
+    storage::write_pool_asset_state(env, DEFAULT_POOL_ID, collateral_asset, &state);
+
+    let ltoken_client = LTokenClient::new(env, &config.ltoken_address);
+    let exchange_rate = ltoken_client.exchange_rate();
+    let ltoken_amount = mul_div(collateral_amount, SCALE, exchange_rate);
+    ltoken_client.burn(borrower, &ltoken_amount);
+
+    let collateral_token = TokenClient::new(env, collateral_asset);
+    collateral_token.transfer(&env.current_contract_address(), recipient, &collateral_amount);
+}
+
+/// Pull `debt_amount` of `debt_asset` from `payer` and reduce `borrower`'s debt.
+pub fn settle_liquidation_debt(
+    env: &Env,
+    payer: &Address,
+    borrower: &Address,
+    debt_asset: &Address,
+    debt_amount: i128,
+) {
+    if debt_amount <= 0 {
+        panic!("settle_liquidation_debt: amount must be positive");
+    }
+
+    accrue_interest_in_pool(env, DEFAULT_POOL_ID, debt_asset);
+
+    let mut debt_state = storage::read_pool_asset_state(env, DEFAULT_POOL_ID, debt_asset)
+        .expect("Debt asset not found");
+    let borrower_scaled_debt =
+        storage::get_pool_user_borrow(env, DEFAULT_POOL_ID, borrower, debt_asset);
+    let borrower_actual_debt = from_scaled(borrower_scaled_debt, debt_state.borrow_index);
+    if borrower_actual_debt < debt_amount {
+        panic!("settle_liquidation_debt: debt exceeds borrower's outstanding borrow");
+    }
+
+    let debt_token = TokenClient::new(env, debt_asset);
+    debt_token.transfer_from(
+        &env.current_contract_address(),
+        payer,
+        &env.current_contract_address(),
+        &debt_amount,
+    );
+
+    if debt_amount == borrower_actual_debt {
+        storage::set_pool_user_borrow(env, DEFAULT_POOL_ID, borrower, debt_asset, 0);
+    } else {
+        let scaled_repay = to_scaled(debt_amount, debt_state.borrow_index);
+        storage::set_pool_user_borrow(
+            env,
+            DEFAULT_POOL_ID,
+            borrower,
+            debt_asset,
+            borrower_scaled_debt.saturating_sub(scaled_repay),
+        );
+    }
+
+    debt_state.total_borrows = debt_state.total_borrows.saturating_sub(debt_amount);
+    storage::write_pool_asset_state(env, DEFAULT_POOL_ID, debt_asset, &debt_state);
+}
