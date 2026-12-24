@@ -15,11 +15,12 @@ protocol safe and composable.
 
 | Contract | Role | Key Interfaces |
 |---|---|---|
-| `LendingPool` | Central entry point; holds funds, tracks positions | `deposit`, `borrow`, `repay`, `withdraw`, `get_health_factor` |
+| `LendingPool` | Central entry point; isolated/permissioned pools, positions, timelocks | `deposit`, `borrow`, `repay`, `withdraw`, `create_pool`, `propose_admin`, `propose_oracle` |
 | `LToken` | SEP-41 receipt token minted to depositors | `mint`, `burn`, `balance`, `exchange_rate` |
 | `InterestRateModel` | Computes utilization-based rates | `get_borrow_rate`, `get_supply_rate`, `get_utilization_rate` |
-| `LiquidationEngine` | Liquidates undercollateralized positions | `liquidate`, `is_liquidatable`, `max_liquidatable_amount` |
-| `PriceOracle` | Wraps Reflector for USD price feeds | `get_price`, `get_prices`, `last_updated` |
+| `LiquidationEngine` | Direct and swap-assisted liquidations | `liquidate`, `liquidate_with_swap`, `is_liquidatable`, `max_liquidatable_amount` |
+| `PriceOracle` | Multi-feed Reflector wrapper (crypto + FX feeds) | `get_price`, `get_prices`, `set_asset_feed`, `last_updated` |
+| `SwapAdapter` | Soroswap-compatible DEX router adapter | `initialize`, `set_router`, `swap` |
 
 ```
                          ┌──────────────────────────┐

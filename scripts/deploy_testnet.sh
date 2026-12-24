@@ -41,7 +41,7 @@ fi
 : "${REFLECTOR_CONTRACT_ID:?REFLECTOR_CONTRACT_ID must be set in .env}"
 
 NETWORK="${STELLAR_NETWORK}"
-WASM_DIR="target/wasm32-unknown-unknown/release"
+WASM_DIR="target/wasm32v1-none/release"
 # The admin should be a public G-address. If not configured, derive it from the
 # deployer key so the `stellar` CLI can sign the privileged calls.
 ADMIN_ADDRESS="${ADMIN_ADDRESS:-}"
@@ -70,13 +70,13 @@ WASM[swap_adapter]="swap_adapter.wasm"
 deploy_contract() {
   local name="$1"
   local wasm="${WASM[$name]}"
-  echo ">> Deploying ${name} (${wasm})..."
+  echo ">> Deploying ${name} (${wasm})..." >&2
   local contract_id
   contract_id="$(stellar contract deploy \
     --wasm "${WASM_DIR}/${wasm}" \
     --source "${DEPLOYER_SECRET_KEY}" \
     --network "${NETWORK}")"
-  echo "   ${name} -> ${contract_id}"
+  echo "   ${name} -> ${contract_id}" >&2
   echo "${contract_id}"
 }
 
@@ -106,8 +106,8 @@ write_env() {
 
 # ------------------------------------------------------------------ build ----
 
-echo "=== Building contracts (wasm32 release) ==="
-cargo build --target wasm32-unknown-unknown --release
+echo "=== Building contracts (stellar contract build) ==="
+stellar contract build
 
 mkdir -p "${WASM_DIR}"
 
@@ -237,6 +237,11 @@ if [[ -n "${DEX_ROUTER_CONTRACT_ID:-}" ]]; then
 fi
 
 # --------------------------------------------------------------- summary ----
+
+write_env "NEXT_PUBLIC_LENDING_POOL_CONTRACT_ID" "${LENDING_POOL_CONTRACT_ID}"
+write_env "NEXT_PUBLIC_INTEREST_RATE_MODEL_CONTRACT_ID" "${INTEREST_RATE_MODEL_CONTRACT_ID}"
+write_env "NEXT_PUBLIC_PRICE_ORACLE_CONTRACT_ID" "${PRICE_ORACLE_CONTRACT_ID}"
+write_env "NEXT_PUBLIC_LIQUIDATION_ENGINE_CONTRACT_ID" "${LIQUIDATION_ENGINE_CONTRACT_ID}"
 
 echo ""
 echo "=== Deployment summary (testnet) ==="

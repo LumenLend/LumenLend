@@ -109,15 +109,16 @@ LumenLend fills this gap by providing:
 
 ### Smart Contracts
 
-LumenLend is composed of five core contracts:
+LumenLend is composed of six core contracts:
 
 ```
 contracts/
-├── lending_pool/        # Core protocol logic: deposit, borrow, repay, withdraw
-├── ltoken/              # ERC20-style receipt token for depositors
+├── lending_pool/        # Core protocol logic, isolated & permissioned pools, timelocks
+├── ltoken/              # SEP-41 receipt token for depositors
 ├── interest_rate_model/ # Utilization-based interest rate calculations
-├── liquidation_engine/  # Handles undercollateralized position liquidation
-└── price_oracle/        # Wrapper around Reflector oracle for price feeds
+├── liquidation_engine/  # Direct and swap-assisted position liquidation
+├── price_oracle/        # Multi-feed wrapper around Reflector (Crypto & FX feeds)
+└── swap_adapter/        # Soroswap-compatible DEX router adapter for liquidations
 ```
 
 ### Contract Interactions
@@ -458,10 +459,10 @@ test result: ok. 24 passed; 0 failed; 0 ignored
 
 ```bash
 # Fund your testnet deployer account
-soroban keys fund testnet-deployer --network testnet
+stellar keys fund deployer --network testnet
 
-# Build all contracts
-cargo build --target wasm32-unknown-unknown --release
+# Build all contracts (wasm32v1-none via Stellar CLI)
+stellar contract build
 
 # Run the deployment script
 chmod +x scripts/deploy_testnet.sh
@@ -477,6 +478,17 @@ pnpm dev
 ```
 
 The frontend will be available at `http://localhost:3000`.
+
+#### Live Testnet Contracts
+
+| Contract | Testnet Contract ID |
+|---|---|
+| `LendingPool` | `CB4PRA6SKFD6OC3YHCDSZIWATJNPZTLUOPDLKSBQOBOFPYM57L2557RR` |
+| `InterestRateModel` | `CCWC3OM2XVGOSVBTDV3UEVMGOYZLJYRP3QMGENEXHSM2MU6N54Y735E4` |
+| `PriceOracle` | `CCMJNVYM2NEBEIYHRU5JPQHCSGC3JVVBO7CCDPDKJDMSKJZKK45G2MZ3` |
+| `LiquidationEngine` | `CCOBJCNQRWSYXPG4CRXDAFRWJ4PMQMG4MAEDI5MN35ST3TECH5D4UY73` |
+| `LToken (lXLM)` | `CA6BLSJCDORZ27S4LWVTNEBOPXJ536MCQANV6COMMOQDGEID3K7ZXPX7` |
+| `LToken (lUSDC)` | `CCZQEUKG2H46FFDI52SEQUJV5INKZGNKLAQRFTTD3M6DK76J6Q6VLSXT` |
 
 ### Deploying to Mainnet
 
