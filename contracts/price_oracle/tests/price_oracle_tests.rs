@@ -93,3 +93,29 @@ fn test_get_prices_batch() {
     assert_eq!(prices.get(0).unwrap(), 2_000_000_000_000_000_000i128);
     assert_eq!(prices.get(1).unwrap(), 2_000_000_000_000_000_000i128);
 }
+
+#[test]
+fn test_per_asset_fx_feed_routing() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let crypto_feed = env.register_contract(None, MockReflector);
+    let fx_feed = env.register_contract(None, MockReflector);
+
+    let oracle = PriceOracleClient::new(&env, &env.register_contract(None, PriceOracle));
+    oracle.initialize_with_admin(&admin, &crypto_feed, &300);
+
+    let xlm = Address::generate(&env);
+    let eurc = Address::generate(&env);
+
+    env.mock_all_auths();
+    oracle.set_asset_feed(&eurc, &fx_feed);
+
+    let now = env.ledger().timestamp();
+    // Crypto feed: XLM = $0.25 (0.25 * 1e14)
+    MockReflectorClient::new(&env, &crypto_feed).set_last_price(&25_000_000_000_000i128, &now);
+    // FX feed: EURC = $1.08 (1.08 * 1e14)
+    MockReflectorClient::new(&env, &fx_feed).set_last_price(&108_000_000_000_000i128, &now);
+
+    assert_eq!(oracle.get_price(&xlm), 250_000_000_000_000_000i128);
+    assert_eq!(oracle.get_price(&eurc), 1_080_000_000_000_000_000i128);
+}

@@ -5,6 +5,7 @@ export interface SupportedAsset {
   ltv: number;
   liquidationThreshold: number;
   address: string;
+  category?: "crypto" | "fx";
 }
 
 export const SUPPORTED_ASSETS: SupportedAsset[] = [
@@ -15,6 +16,7 @@ export const SUPPORTED_ASSETS: SupportedAsset[] = [
     ltv: 75,
     liquidationThreshold: 80,
     address: process.env.NEXT_PUBLIC_XLM_ASSET_ID ?? "",
+    category: "crypto",
   },
   {
     symbol: "USDC",
@@ -23,6 +25,25 @@ export const SUPPORTED_ASSETS: SupportedAsset[] = [
     ltv: 80,
     liquidationThreshold: 85,
     address: process.env.NEXT_PUBLIC_USDC_ASSET_ID ?? "",
+    category: "crypto",
+  },
+  {
+    symbol: "EURC",
+    name: "Euro Coin",
+    decimals: 6,
+    ltv: 75,
+    liquidationThreshold: 82,
+    address: process.env.NEXT_PUBLIC_EURC_ASSET_ID ?? "",
+    category: "fx",
+  },
+  {
+    symbol: "BRLT",
+    name: "Brazilian Real Token",
+    decimals: 7,
+    ltv: 70,
+    liquidationThreshold: 78,
+    address: process.env.NEXT_PUBLIC_BRLT_ASSET_ID ?? "",
+    category: "fx",
   },
 ];
 
