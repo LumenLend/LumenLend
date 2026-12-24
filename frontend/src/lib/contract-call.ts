@@ -26,6 +26,9 @@ function toScVal(arg: unknown): xdr.ScVal {
   if (typeof arg === "bigint") {
     return nativeToScVal(arg, { type: "i128" });
   }
+  if (typeof arg === "number" && Number.isInteger(arg) && arg >= 0) {
+    return nativeToScVal(arg, { type: "u32" });
+  }
   if (
     typeof arg === "string" &&
     arg.length === 56 &&

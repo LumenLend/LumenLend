@@ -26,6 +26,7 @@ vi.mock("@/lib/constants", () => ({
   ],
   STELLAR_NETWORK: "testnet",
   SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
+  REFRESH_INTERVAL_MS: 30_000,
 }));
 
 vi.mock("@/lib/contract-call", () => ({
@@ -44,7 +45,7 @@ vi.mock("@/hooks/useWallet", () => ({
   }),
 }));
 
-import { useDeposit, useHealthFactor } from "@/hooks/useLendingPool";
+import { useDeposit, useHealthFactor, usePoolMarkets } from "@/hooks/useLendingPool";
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -107,5 +108,48 @@ describe("useLendingPool hooks", () => {
       source: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
       signTransaction: mockSignTransaction,
     });
+  });
+
+  it("useDeposit routes to deposit_in_pool when poolId > 0", async () => {
+    mockInvokeContract.mockResolvedValue({ status: "SUCCESS" });
+
+    const { result } = renderHook(() => useDeposit(), {
+      wrapper: createWrapper(),
+    });
+
+    await result.current.mutateAsync({
+      from: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      asset: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+      amount: "2",
+      poolId: 1,
+    });
+
+    expect(mockInvokeContract).toHaveBeenCalledWith({
+      contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+      method: "deposit_in_pool",
+      args: [
+        1,
+        "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+        20000000n,
+      ],
+      source: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      signTransaction: mockSignTransaction,
+    });
+  });
+
+  it("usePoolMarkets reads live pool asset totals", async () => {
+    mockReadContract.mockResolvedValue({
+      isOk: true,
+      value: [50000000n, 10000000n],
+    });
+
+    const { result } = renderHook(() => usePoolMarkets(0), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.[0].totalDeposits).toBe(50000000n);
+    expect(result.current.data?.[0].totalBorrows).toBe(10000000n);
   });
 });

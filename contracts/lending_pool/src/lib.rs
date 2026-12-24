@@ -69,8 +69,20 @@ pub trait LendingPoolTrait {
     /// Returns user's total collateral value in USD in the default pool.
     fn get_total_collateral_usd(env: Env, user: Address) -> i128;
 
+    /// Returns user's total collateral value in USD in a specific pool.
+    fn get_pool_total_collateral_usd(env: Env, pool_id: u32, user: Address) -> i128;
+
     /// Returns user's total debt value in USD in the default pool.
     fn get_total_debt_usd(env: Env, user: Address) -> i128;
+
+    /// Returns user's total debt value in USD in a specific pool.
+    fn get_pool_total_debt_usd(env: Env, pool_id: u32, user: Address) -> i128;
+
+    /// Returns the total number of created pools (including default pool 0).
+    fn get_pool_count(env: Env) -> u32;
+
+    /// Returns `(total_deposits, total_borrows)` for `asset` in `pool_id`.
+    fn get_pool_asset_totals(env: Env, pool_id: u32, asset: Address) -> (i128, i128);
 
     /// Add a new supported asset to the default pool (admin only).
     fn add_asset(
@@ -237,8 +249,27 @@ impl LendingPoolTrait for LendingPool {
         health::get_pool_total_collateral_usd(&env, DEFAULT_POOL_ID, &user)
     }
 
+    fn get_pool_total_collateral_usd(env: Env, pool_id: u32, user: Address) -> i128 {
+        health::get_pool_total_collateral_usd(&env, pool_id, &user)
+    }
+
     fn get_total_debt_usd(env: Env, user: Address) -> i128 {
         health::get_pool_total_debt_usd(&env, DEFAULT_POOL_ID, &user)
+    }
+
+    fn get_pool_total_debt_usd(env: Env, pool_id: u32, user: Address) -> i128 {
+        health::get_pool_total_debt_usd(&env, pool_id, &user)
+    }
+
+    fn get_pool_count(env: Env) -> u32 {
+        storage::read_next_pool_id(&env)
+    }
+
+    fn get_pool_asset_totals(env: Env, pool_id: u32, asset: Address) -> (i128, i128) {
+        match storage::read_pool_asset_state(&env, pool_id, &asset) {
+            Some(state) => (state.total_deposits, state.total_borrows),
+            None => (0, 0),
+        }
     }
 
     fn add_asset(
