@@ -13,7 +13,7 @@ pub mod storage;
 pub mod token;
 pub mod withdraw;
 
-use storage::{read_asset_config, DataKey};
+use storage::{read_pool_asset_config, DataKey, PoolConfig, DEFAULT_POOL_ID};
 
 #[contract]
 pub struct LendingPool;
@@ -27,44 +27,78 @@ pub trait LendingPoolTrait {
         interest_rate_model: Address,
     );
 
-    /// Deposit an asset into the lending pool.
-    /// Mints lTokens to the depositor.
+    /// Create a new isolated lending pool (admin only). Returns the new `pool_id`.
+    fn create_pool(env: Env, is_permissioned: bool) -> u32;
+
+    /// Add or remove an allowlisted address for a permissioned pool (admin only).
+    fn set_pool_member(env: Env, pool_id: u32, member: Address, allowed: bool);
+
+    /// Returns whether `member` is allowlisted in `pool_id`.
+    fn is_pool_member(env: Env, pool_id: u32, member: Address) -> bool;
+
+    /// Deposit an asset into the default pool (pool 0).
     fn deposit(env: Env, depositor: Address, asset: Address, amount: i128);
 
-    /// Borrow an asset against existing collateral.
+    /// Deposit an asset into a specific isolated pool.
+    fn deposit_in_pool(env: Env, pool_id: u32, depositor: Address, asset: Address, amount: i128);
+
+    /// Borrow an asset against existing collateral in the default pool.
     fn borrow(env: Env, borrower: Address, asset: Address, amount: i128);
 
-    /// Repay a borrow position (partial or full).
+    /// Borrow an asset against existing collateral in a specific isolated pool.
+    fn borrow_in_pool(env: Env, pool_id: u32, borrower: Address, asset: Address, amount: i128);
+
+    /// Repay a borrow position in the default pool.
     fn repay(env: Env, repayer: Address, asset: Address, amount: i128);
 
-    /// Withdraw deposited collateral (up to available liquidity).
+    /// Repay a borrow position in a specific isolated pool.
+    fn repay_in_pool(env: Env, pool_id: u32, repayer: Address, asset: Address, amount: i128);
+
+    /// Withdraw deposited collateral from the default pool.
     fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128);
 
-    /// Returns user health factor (18 decimal fixed point, 1e18 = 1.0).
+    /// Withdraw deposited collateral from a specific isolated pool.
+    fn withdraw_in_pool(env: Env, pool_id: u32, withdrawer: Address, asset: Address, amount: i128);
+
+    /// Returns user health factor in the default pool (18-decimal, 1e18 = 1.0).
     fn get_health_factor(env: Env, user: Address) -> i128;
 
-    /// Returns user's total collateral value in USD (18 decimal).
+    /// Returns user health factor in a specific isolated pool.
+    fn get_pool_health_factor(env: Env, pool_id: u32, user: Address) -> i128;
+
+    /// Returns user's total collateral value in USD in the default pool.
     fn get_total_collateral_usd(env: Env, user: Address) -> i128;
 
-    /// Returns user's total debt value in USD (18 decimal).
+    /// Returns user's total debt value in USD in the default pool.
     fn get_total_debt_usd(env: Env, user: Address) -> i128;
 
-    /// Add a new supported asset (admin only).
+    /// Add a new supported asset to the default pool (admin only).
     fn add_asset(
         env: Env,
         asset: Address,
         ltoken_address: Address,
-        ltv: u32,               // e.g., 7500 = 75%
-        liquidation_threshold: u32, // e.g., 8000 = 80%
-        liquidation_bonus: u32,     // e.g., 500 = 5%
-        reserve_factor: u32,        // e.g., 1000 = 10%
+        ltv: u32,
+        liquidation_threshold: u32,
+        liquidation_bonus: u32,
+        reserve_factor: u32,
+    );
+
+    /// Add a new supported asset to a specific isolated pool (admin only).
+    fn add_pool_asset(
+        env: Env,
+        pool_id: u32,
+        asset: Address,
+        ltoken_address: Address,
+        ltv: u32,
+        liquidation_threshold: u32,
+        liquidation_bonus: u32,
+        reserve_factor: u32,
     );
 
     /// Set the LiquidationEngine contract address (admin only).
     fn set_liquidation_engine(env: Env, engine: Address);
 
-    /// Execute a liquidation: repays borrower debt and transfers collateral
-    /// to the liquidator. Callable only by the registered LiquidationEngine.
+    /// Execute a liquidation in the default pool. Callable only by LiquidationEngine.
     fn execute_liquidation(
         env: Env,
         liquidator: Address,
@@ -75,14 +109,13 @@ pub trait LendingPoolTrait {
         collateral_amount: i128,
     );
 
-    /// Returns a user's outstanding borrow for an asset (18 decimal).
+    /// Returns a user's outstanding borrow for an asset in the default pool.
     fn get_user_borrow(env: Env, user: Address, asset: Address) -> i128;
 
-    /// Returns the USD price of an asset in 18-decimal fixed-point by
-    /// delegating to the configured PriceOracle.
+    /// Returns the USD price of an asset in 18-decimal fixed-point.
     fn get_asset_price(env: Env, asset: Address) -> i128;
 
-    /// Returns the liquidation bonus (basis points) for an asset.
+    /// Returns the liquidation bonus (basis points) for an asset in the default pool.
     fn get_asset_liquidation_bonus(env: Env, asset: Address) -> u32;
 }
 
@@ -101,34 +134,91 @@ impl LendingPoolTrait for LendingPool {
         storage.set(&DataKey::Admin, &admin);
         storage.set(&DataKey::Oracle, &oracle);
         storage.set(&DataKey::InterestRateModel, &interest_rate_model);
+        storage::write_pool_config(
+            &env,
+            DEFAULT_POOL_ID,
+            &PoolConfig {
+                is_permissioned: false,
+                is_active: true,
+            },
+        );
+        storage::write_next_pool_id(&env, 1);
+    }
+
+    fn create_pool(env: Env, is_permissioned: bool) -> u32 {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+
+        let pool_id = storage::read_next_pool_id(&env);
+        storage::write_pool_config(
+            &env,
+            pool_id,
+            &PoolConfig {
+                is_permissioned,
+                is_active: true,
+            },
+        );
+        storage::write_next_pool_id(&env, pool_id + 1);
+        pool_id
+    }
+
+    fn set_pool_member(env: Env, pool_id: u32, member: Address, allowed: bool) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_config(&env, pool_id).expect("LendingPool: pool not found");
+        storage::set_pool_member(&env, pool_id, &member, allowed);
+    }
+
+    fn is_pool_member(env: Env, pool_id: u32, member: Address) -> bool {
+        storage::is_pool_member(&env, pool_id, &member)
     }
 
     fn deposit(env: Env, depositor: Address, asset: Address, amount: i128) {
-        deposit::deposit(env, depositor, asset, amount)
+        deposit::deposit_in_pool(env, DEFAULT_POOL_ID, depositor, asset, amount)
+    }
+
+    fn deposit_in_pool(env: Env, pool_id: u32, depositor: Address, asset: Address, amount: i128) {
+        deposit::deposit_in_pool(env, pool_id, depositor, asset, amount)
     }
 
     fn borrow(env: Env, borrower: Address, asset: Address, amount: i128) {
-        borrow::borrow(env, borrower, asset, amount)
+        borrow::borrow_in_pool(env, DEFAULT_POOL_ID, borrower, asset, amount)
+    }
+
+    fn borrow_in_pool(env: Env, pool_id: u32, borrower: Address, asset: Address, amount: i128) {
+        borrow::borrow_in_pool(env, pool_id, borrower, asset, amount)
     }
 
     fn repay(env: Env, repayer: Address, asset: Address, amount: i128) {
-        repay::repay(env, repayer, asset, amount)
+        repay::repay_in_pool(env, DEFAULT_POOL_ID, repayer, asset, amount)
+    }
+
+    fn repay_in_pool(env: Env, pool_id: u32, repayer: Address, asset: Address, amount: i128) {
+        repay::repay_in_pool(env, pool_id, repayer, asset, amount)
     }
 
     fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
-        withdraw::withdraw(env, withdrawer, asset, amount)
+        withdraw::withdraw_in_pool(env, DEFAULT_POOL_ID, withdrawer, asset, amount)
+    }
+
+    fn withdraw_in_pool(env: Env, pool_id: u32, withdrawer: Address, asset: Address, amount: i128) {
+        withdraw::withdraw_in_pool(env, pool_id, withdrawer, asset, amount)
     }
 
     fn get_health_factor(env: Env, user: Address) -> i128 {
-        health::get_health_factor(&env, &user)
+        health::get_pool_health_factor(&env, DEFAULT_POOL_ID, &user)
+    }
+
+    fn get_pool_health_factor(env: Env, pool_id: u32, user: Address) -> i128 {
+        health::get_pool_health_factor(&env, pool_id, &user)
     }
 
     fn get_total_collateral_usd(env: Env, user: Address) -> i128 {
-        health::get_total_collateral_usd(&env, &user)
+        health::get_pool_total_collateral_usd(&env, DEFAULT_POOL_ID, &user)
     }
 
     fn get_total_debt_usd(env: Env, user: Address) -> i128 {
-        health::get_total_debt_usd(&env, &user)
+        health::get_pool_total_debt_usd(&env, DEFAULT_POOL_ID, &user)
     }
 
     fn add_asset(
@@ -140,17 +230,34 @@ impl LendingPoolTrait for LendingPool {
         liquidation_bonus: u32,
         reserve_factor: u32,
     ) {
-        // Admin-only authorization.
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("LendingPool: not initialized");
-        admin.require_auth();
+        Self::add_pool_asset(
+            env,
+            DEFAULT_POOL_ID,
+            asset,
+            ltoken_address,
+            ltv,
+            liquidation_threshold,
+            liquidation_bonus,
+            reserve_factor,
+        );
+    }
 
-        // Asset must not already be registered.
-        if env.storage().instance().has(&DataKey::AssetConfig(asset.clone())) {
-            panic!("LendingPool: asset already registered");
+    fn add_pool_asset(
+        env: Env,
+        pool_id: u32,
+        asset: Address,
+        ltoken_address: Address,
+        ltv: u32,
+        liquidation_threshold: u32,
+        liquidation_bonus: u32,
+        reserve_factor: u32,
+    ) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_config(&env, pool_id).expect("LendingPool: pool not found");
+
+        if storage::has_pool_asset_config(&env, pool_id, &asset) {
+            panic!("LendingPool: asset already registered in pool");
         }
 
         let config = storage::AssetConfig {
@@ -161,30 +268,21 @@ impl LendingPoolTrait for LendingPool {
             ltoken_address,
             is_active: true,
         };
-        storage::write_asset_config(&env, &asset, &config);
+        storage::write_pool_asset_config(&env, pool_id, &asset, &config);
 
-        // Initialize asset state if not present
-        if !env.storage().instance().has(&DataKey::AssetState(asset.clone())) {
-            let state = storage::AssetState {
-                total_deposits: 0,
-                total_borrows: 0,
-                last_update_timestamp: env.ledger().timestamp(),
-                borrow_index: math::SCALE,
-                deposit_index: math::SCALE,
-            };
-            storage::write_asset_state(&env, &asset, &state);
-        }
-
-        // Add to asset list
-        storage::add_to_asset_list(&env, &asset);
+        let state = storage::AssetState {
+            total_deposits: 0,
+            total_borrows: 0,
+            last_update_timestamp: env.ledger().timestamp(),
+            borrow_index: math::SCALE,
+            deposit_index: math::SCALE,
+        };
+        storage::write_pool_asset_state(&env, pool_id, &asset, &state);
+        storage::add_to_pool_asset_list(&env, pool_id, &asset);
     }
 
     fn set_liquidation_engine(env: Env, engine: Address) {
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("LendingPool: not initialized");
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
         admin.require_auth();
         storage::write_liquidation_engine(&env, &engine);
     }
@@ -198,11 +296,7 @@ impl LendingPoolTrait for LendingPool {
         debt_amount: i128,
         collateral_amount: i128,
     ) {
-        // Only the registered LiquidationEngine may invoke this.
-        let engine: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::LiquidationEngine)
+        let engine = storage::read_liquidation_engine(&env)
             .expect("LendingPool: liquidation engine not set");
         engine.require_auth();
         liquidator.require_auth();
@@ -219,7 +313,7 @@ impl LendingPoolTrait for LendingPool {
     }
 
     fn get_user_borrow(env: Env, user: Address, asset: Address) -> i128 {
-        health::get_user_borrow_actual(&env, &user, &asset)
+        health::get_pool_user_borrow_actual(&env, DEFAULT_POOL_ID, &user, &asset)
     }
 
     fn get_asset_price(env: Env, asset: Address) -> i128 {
@@ -227,7 +321,8 @@ impl LendingPoolTrait for LendingPool {
     }
 
     fn get_asset_liquidation_bonus(env: Env, asset: Address) -> u32 {
-        let config = read_asset_config(&env, &asset).expect("Asset not registered");
+        let config =
+            read_pool_asset_config(&env, DEFAULT_POOL_ID, &asset).expect("Asset not registered");
         config.liquidation_bonus
     }
 }

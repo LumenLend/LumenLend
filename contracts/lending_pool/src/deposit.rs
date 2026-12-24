@@ -1,25 +1,32 @@
 use soroban_sdk::{Address, Env, Symbol};
 
 use crate::{
-    accrual::{accrue_interest, to_scaled},
+    accrual::{accrue_interest_in_pool, to_scaled},
     external::LTokenClient,
     math::{mul_div, SCALE},
     storage,
     token::TokenClient,
 };
 
-/// Transfer `amount` of `asset` from `depositor` to the contract,
-/// accrue interest first, then mint lTokens.
-pub fn deposit(env: Env, depositor: Address, asset: Address, amount: i128) {
+/// Deposit `amount` of `asset` into `pool_id` and mint lTokens to `depositor`.
+pub fn deposit_in_pool(
+    env: Env,
+    pool_id: u32,
+    depositor: Address,
+    asset: Address,
+    amount: i128,
+) {
     depositor.require_auth();
+    storage::require_pool_access(&env, pool_id, &depositor);
 
     if amount <= 0 {
         panic!("deposit: amount must be positive");
     }
 
-    accrue_interest(&env, &asset);
+    accrue_interest_in_pool(&env, pool_id, &asset);
 
-    let config = storage::read_asset_config(&env, &asset).expect("Asset not registered");
+    let config =
+        storage::read_pool_asset_config(&env, pool_id, &asset).expect("Asset not registered");
     if !config.is_active {
         panic!("deposit: asset not active");
     }
@@ -37,16 +44,23 @@ pub fn deposit(env: Env, depositor: Address, asset: Address, amount: i128) {
     let ltoken_amount = mul_div(amount, SCALE, exchange_rate);
     ltoken_client.mint(&depositor, &ltoken_amount);
 
-    let mut state = storage::read_asset_state(&env, &asset).expect("Asset not registered");
+    let mut state =
+        storage::read_pool_asset_state(&env, pool_id, &asset).expect("Asset not registered");
     let scaled_deposit = to_scaled(amount, state.deposit_index);
     state.total_deposits += amount;
-    storage::write_asset_state(&env, &asset, &state);
+    storage::write_pool_asset_state(&env, pool_id, &asset, &state);
 
-    let user_deposit = storage::get_user_deposit(&env, &depositor, &asset);
-    storage::set_user_deposit(&env, &depositor, &asset, user_deposit + scaled_deposit);
+    let user_deposit = storage::get_pool_user_deposit(&env, pool_id, &depositor, &asset);
+    storage::set_pool_user_deposit(
+        &env,
+        pool_id,
+        &depositor,
+        &asset,
+        user_deposit + scaled_deposit,
+    );
 
     env.events().publish(
-        (Symbol::new(&env, "deposit"), depositor, asset),
+        (Symbol::new(&env, "deposit"), pool_id, depositor, asset),
         amount,
     );
 }

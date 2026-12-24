@@ -1,7 +1,7 @@
 use soroban_sdk::{Address, Env, Symbol};
 
 use crate::{
-    accrual::{accrue_interest, from_scaled, to_scaled},
+    accrual::{accrue_interest_in_pool, from_scaled, to_scaled},
     external::LTokenClient,
     health,
     math::{mul_div, SCALE},
@@ -9,28 +9,29 @@ use crate::{
     token::TokenClient,
 };
 
-/// Withdraw deposited collateral (up to available liquidity).
-///
-/// 1. Accrue interest first
-/// 2. Check user has sufficient deposit balance
-/// 3. Check protocol has sufficient liquidity
-/// 4. Update state and verify resulting health factor remains >= 1e18
-/// 5. Burn lTokens from withdrawer
-/// 6. Transfer underlying asset to withdrawer
-/// 7. Emit event
-pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
+/// Withdraw deposited collateral (up to available liquidity) from `pool_id`.
+pub fn withdraw_in_pool(
+    env: Env,
+    pool_id: u32,
+    withdrawer: Address,
+    asset: Address,
+    amount: i128,
+) {
     withdrawer.require_auth();
+    storage::require_pool_access(&env, pool_id, &withdrawer);
 
     if amount <= 0 {
         panic!("withdraw: amount must be positive");
     }
 
-    accrue_interest(&env, &asset);
+    accrue_interest_in_pool(&env, pool_id, &asset);
 
-    let config = storage::read_asset_config(&env, &asset).expect("Asset not registered");
-    let mut state = storage::read_asset_state(&env, &asset).expect("Asset state not initialized");
+    let config =
+        storage::read_pool_asset_config(&env, pool_id, &asset).expect("Asset not registered");
+    let mut state = storage::read_pool_asset_state(&env, pool_id, &asset)
+        .expect("Asset state not initialized");
 
-    let user_scaled_deposit = storage::get_user_deposit(&env, &withdrawer, &asset);
+    let user_scaled_deposit = storage::get_pool_user_deposit(&env, pool_id, &withdrawer, &asset);
     let user_actual_deposit = from_scaled(user_scaled_deposit, state.deposit_index);
     if user_actual_deposit < amount {
         panic!("withdraw: insufficient deposit balance");
@@ -41,13 +42,13 @@ pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
         panic!("withdraw: insufficient liquidity");
     }
 
-    // Update balances before checking post-withdrawal solvency.
     if amount == user_actual_deposit {
-        storage::set_user_deposit(&env, &withdrawer, &asset, 0);
+        storage::set_pool_user_deposit(&env, pool_id, &withdrawer, &asset, 0);
     } else {
         let scaled_withdraw = to_scaled(amount, state.deposit_index);
-        storage::set_user_deposit(
+        storage::set_pool_user_deposit(
             &env,
+            pool_id,
             &withdrawer,
             &asset,
             user_scaled_deposit.saturating_sub(scaled_withdraw),
@@ -55,9 +56,9 @@ pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
     }
 
     state.total_deposits = state.total_deposits.saturating_sub(amount);
-    storage::write_asset_state(&env, &asset, &state);
+    storage::write_pool_asset_state(&env, pool_id, &asset, &state);
 
-    let hf_after = health::get_health_factor(&env, &withdrawer);
+    let hf_after = health::get_pool_health_factor(&env, pool_id, &withdrawer);
     if hf_after < SCALE {
         panic!("withdraw: health factor would drop below 1.0");
     }
@@ -71,7 +72,7 @@ pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
     token_client.transfer(&env.current_contract_address(), &withdrawer, &amount);
 
     env.events().publish(
-        (Symbol::new(&env, "withdraw"), withdrawer, asset),
+        (Symbol::new(&env, "withdraw"), pool_id, withdrawer, asset),
         amount,
     );
 }

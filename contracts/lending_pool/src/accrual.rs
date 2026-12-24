@@ -9,22 +9,21 @@ use crate::{
 const SECONDS_PER_YEAR: i128 = 31_536_000;
 const BPS_DENOMINATOR: i128 = 10_000;
 
-/// Accrue interest on an asset pool before any state-changing operation.
-///
-/// Updates `total_borrows`, `total_deposits` (net of `reserve_factor`),
-/// `borrow_index`, and `deposit_index` based on elapsed ledger time.
-pub fn accrue_interest(env: &Env, asset: &Address) {
-    let mut state = storage::read_asset_state(env, asset).expect("Asset not registered");
+/// Accrue interest on an asset within a specific pool before any state-changing operation.
+pub fn accrue_interest_in_pool(env: &Env, pool_id: u32, asset: &Address) {
+    let mut state =
+        storage::read_pool_asset_state(env, pool_id, asset).expect("Asset not registered");
     let now = env.ledger().timestamp();
     let elapsed = now.saturating_sub(state.last_update_timestamp);
 
     if elapsed == 0 || state.total_deposits == 0 || state.total_borrows == 0 {
         state.last_update_timestamp = now;
-        storage::write_asset_state(env, asset, &state);
+        storage::write_pool_asset_state(env, pool_id, asset, &state);
         return;
     }
 
-    let config = storage::read_asset_config(env, asset).expect("Asset config not found");
+    let config =
+        storage::read_pool_asset_config(env, pool_id, asset).expect("Asset config not found");
     let irm_address = storage::read_interest_rate_model(env).expect("IRM not set");
     let irm = InterestRateModelClient::new(env, &irm_address);
 
@@ -33,7 +32,7 @@ pub fn accrue_interest(env: &Env, asset: &Address) {
 
     if borrow_accrual == 0 {
         state.last_update_timestamp = now;
-        storage::write_asset_state(env, asset, &state);
+        storage::write_pool_asset_state(env, pool_id, asset, &state);
         return;
     }
 
@@ -49,7 +48,7 @@ pub fn accrue_interest(env: &Env, asset: &Address) {
     state.total_deposits += depositor_interest;
     state.last_update_timestamp = now;
 
-    storage::write_asset_state(env, asset, &state);
+    storage::write_pool_asset_state(env, pool_id, asset, &state);
 }
 
 /// Convert an underlying amount to index-normalized shares.

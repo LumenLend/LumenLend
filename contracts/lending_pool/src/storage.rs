@@ -1,10 +1,8 @@
 use soroban_sdk::{contracttype, Address, Env, Vec};
 
-/// Per-user position snapshot. Instances of this struct are reconstructed on
-/// demand from the per-asset storage keys below (see `get_user_deposit`,
-/// `get_user_borrow`, etc.). It is *not* stored verbatim because `Map`
-/// values cannot be serialized into instance storage; instead each
-/// (user, asset) pair is tracked with its own key.
+pub const DEFAULT_POOL_ID: u32 = 0;
+
+/// Per-user position snapshot.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserPosition {
@@ -12,7 +10,15 @@ pub struct UserPosition {
     pub borrows: soroban_sdk::Map<Address, i128>,
 }
 
-/// Risk parameters configured per supported asset.
+/// Configuration for an isolated lending pool.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolConfig {
+    pub is_permissioned: bool,
+    pub is_active: bool,
+}
+
+/// Risk parameters configured per supported asset within a pool.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetConfig {
@@ -24,7 +30,7 @@ pub struct AssetConfig {
     pub is_active: bool,
 }
 
-/// Accrual / liquidity state tracked per supported asset.
+/// Accrual / liquidity state tracked per supported asset within a pool.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetState {
@@ -35,8 +41,7 @@ pub struct AssetState {
     pub deposit_index: i128,
 }
 
-/// All storage keys for the LendingPool contract. Keys are stored in
-/// instance storage.
+/// All storage keys for the LendingPool contract.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DataKey {
@@ -44,79 +49,184 @@ pub enum DataKey {
     Oracle,
     InterestRateModel,
     LiquidationEngine,
-    AssetConfig(Address),
-    AssetState(Address),
-    UserDeposit(Address, Address),
-    UserBorrow(Address, Address),
-    AssetList,
+    NextPoolId,
+    PoolConfig(u32),
+    PoolMember(u32, Address),
+    PoolAssetConfig(u32, Address),
+    PoolAssetState(u32, Address),
+    PoolUserDeposit(u32, Address, Address),
+    PoolUserBorrow(u32, Address, Address),
+    PoolAssetList(u32),
 }
 
 // ---------------------------------------------------------------------------
-// AssetConfig helpers
+// PoolConfig & Allowlist helpers
 // ---------------------------------------------------------------------------
 
-pub fn read_asset_config(env: &Env, asset: &Address) -> Option<AssetConfig> {
+pub fn read_next_pool_id(env: &Env) -> u32 {
+    env.storage().instance().get(&DataKey::NextPoolId).unwrap_or(1)
+}
+
+pub fn write_next_pool_id(env: &Env, next_id: u32) {
+    env.storage().instance().set(&DataKey::NextPoolId, &next_id);
+}
+
+pub fn read_pool_config(env: &Env, pool_id: u32) -> Option<PoolConfig> {
+    env.storage().instance().get(&DataKey::PoolConfig(pool_id))
+}
+
+pub fn write_pool_config(env: &Env, pool_id: u32, config: &PoolConfig) {
     env.storage()
         .instance()
-        .get(&DataKey::AssetConfig(asset.clone()))
+        .set(&DataKey::PoolConfig(pool_id), config);
+}
+
+pub fn is_pool_member(env: &Env, pool_id: u32, member: &Address) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolMember(pool_id, member.clone()))
+        .unwrap_or(false)
+}
+
+pub fn set_pool_member(env: &Env, pool_id: u32, member: &Address, allowed: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolMember(pool_id, member.clone()), &allowed);
+}
+
+pub fn require_pool_access(env: &Env, pool_id: u32, user: &Address) {
+    let pool = read_pool_config(env, pool_id).unwrap_or_else(|| {
+        if pool_id == DEFAULT_POOL_ID {
+            PoolConfig {
+                is_permissioned: false,
+                is_active: true,
+            }
+        } else {
+            panic!("LendingPool: pool not found");
+        }
+    });
+    if !pool.is_active {
+        panic!("LendingPool: pool is not active");
+    }
+    if pool.is_permissioned && !is_pool_member(env, pool_id, user) {
+        panic!("LendingPool: address not allowlisted for permissioned pool");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pool-scoped AssetConfig helpers
+// ---------------------------------------------------------------------------
+
+pub fn read_pool_asset_config(env: &Env, pool_id: u32, asset: &Address) -> Option<AssetConfig> {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolAssetConfig(pool_id, asset.clone()))
+}
+
+pub fn write_pool_asset_config(env: &Env, pool_id: u32, asset: &Address, config: &AssetConfig) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolAssetConfig(pool_id, asset.clone()), config);
+}
+
+pub fn has_pool_asset_config(env: &Env, pool_id: u32, asset: &Address) -> bool {
+    env.storage()
+        .instance()
+        .has(&DataKey::PoolAssetConfig(pool_id, asset.clone()))
+}
+
+pub fn read_asset_config(env: &Env, asset: &Address) -> Option<AssetConfig> {
+    read_pool_asset_config(env, DEFAULT_POOL_ID, asset)
 }
 
 pub fn write_asset_config(env: &Env, asset: &Address, config: &AssetConfig) {
-    env.storage()
-        .instance()
-        .set(&DataKey::AssetConfig(asset.clone()), config);
+    write_pool_asset_config(env, DEFAULT_POOL_ID, asset, config)
 }
 
 pub fn has_asset_config(env: &Env, asset: &Address) -> bool {
-    env.storage()
-        .instance()
-        .has(&DataKey::AssetConfig(asset.clone()))
+    has_pool_asset_config(env, DEFAULT_POOL_ID, asset)
 }
 
 // ---------------------------------------------------------------------------
-// AssetState helpers
+// Pool-scoped AssetState helpers
 // ---------------------------------------------------------------------------
 
-pub fn read_asset_state(env: &Env, asset: &Address) -> Option<AssetState> {
+pub fn read_pool_asset_state(env: &Env, pool_id: u32, asset: &Address) -> Option<AssetState> {
     env.storage()
         .instance()
-        .get(&DataKey::AssetState(asset.clone()))
+        .get(&DataKey::PoolAssetState(pool_id, asset.clone()))
+}
+
+pub fn write_pool_asset_state(env: &Env, pool_id: u32, asset: &Address, state: &AssetState) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolAssetState(pool_id, asset.clone()), state);
+}
+
+pub fn read_asset_state(env: &Env, asset: &Address) -> Option<AssetState> {
+    read_pool_asset_state(env, DEFAULT_POOL_ID, asset)
 }
 
 pub fn write_asset_state(env: &Env, asset: &Address, state: &AssetState) {
-    env.storage()
-        .instance()
-        .set(&DataKey::AssetState(asset.clone()), state);
+    write_pool_asset_state(env, DEFAULT_POOL_ID, asset, state)
 }
 
 // ---------------------------------------------------------------------------
-// UserPosition helpers (per-asset storage keys)
+// Pool-scoped UserPosition helpers
 // ---------------------------------------------------------------------------
 
-pub fn get_user_deposit(env: &Env, user: &Address, asset: &Address) -> i128 {
+pub fn get_pool_user_deposit(env: &Env, pool_id: u32, user: &Address, asset: &Address) -> i128 {
     env.storage()
         .instance()
-        .get(&DataKey::UserDeposit(user.clone(), asset.clone()))
+        .get(&DataKey::PoolUserDeposit(pool_id, user.clone(), asset.clone()))
         .unwrap_or(0)
+}
+
+pub fn set_pool_user_deposit(
+    env: &Env,
+    pool_id: u32,
+    user: &Address,
+    asset: &Address,
+    amount: i128,
+) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolUserDeposit(pool_id, user.clone(), asset.clone()), &amount);
+}
+
+pub fn get_pool_user_borrow(env: &Env, pool_id: u32, user: &Address, asset: &Address) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolUserBorrow(pool_id, user.clone(), asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn set_pool_user_borrow(
+    env: &Env,
+    pool_id: u32,
+    user: &Address,
+    asset: &Address,
+    amount: i128,
+) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolUserBorrow(pool_id, user.clone(), asset.clone()), &amount);
+}
+
+pub fn get_user_deposit(env: &Env, user: &Address, asset: &Address) -> i128 {
+    get_pool_user_deposit(env, DEFAULT_POOL_ID, user, asset)
 }
 
 pub fn set_user_deposit(env: &Env, user: &Address, asset: &Address, amount: i128) {
-    env.storage()
-        .instance()
-        .set(&DataKey::UserDeposit(user.clone(), asset.clone()), &amount);
+    set_pool_user_deposit(env, DEFAULT_POOL_ID, user, asset, amount)
 }
 
 pub fn get_user_borrow(env: &Env, user: &Address, asset: &Address) -> i128 {
-    env.storage()
-        .instance()
-        .get(&DataKey::UserBorrow(user.clone(), asset.clone()))
-        .unwrap_or(0)
+    get_pool_user_borrow(env, DEFAULT_POOL_ID, user, asset)
 }
 
 pub fn set_user_borrow(env: &Env, user: &Address, asset: &Address, amount: i128) {
-    env.storage()
-        .instance()
-        .set(&DataKey::UserBorrow(user.clone(), asset.clone()), &amount);
+    set_pool_user_borrow(env, DEFAULT_POOL_ID, user, asset, amount)
 }
 
 // ---------------------------------------------------------------------------
@@ -158,30 +268,27 @@ pub fn write_liquidation_engine(env: &Env, engine: &Address) {
 }
 
 // ---------------------------------------------------------------------------
-// AssetList helpers — a persistent Vec<Address> of all registered assets
+// Pool-scoped AssetList helpers
 // ---------------------------------------------------------------------------
 
-pub fn get_asset_list(env: &Env) -> Option<Vec<Address>> {
-    env.storage().instance().get(&DataKey::AssetList)
+pub fn get_pool_asset_list(env: &Env, pool_id: u32) -> Option<Vec<Address>> {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolAssetList(pool_id))
 }
 
-pub fn set_asset_list(env: &Env, assets: &Vec<Address>) {
-    env.storage().instance().set(&DataKey::AssetList, assets);
+pub fn add_to_pool_asset_list(env: &Env, pool_id: u32, asset: &Address) {
+    let mut list: Vec<Address> = get_pool_asset_list(env, pool_id).unwrap_or_else(|| Vec::new(env));
+    list.push_back(asset.clone());
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolAssetList(pool_id), &list);
+}
+
+pub fn get_asset_list(env: &Env) -> Option<Vec<Address>> {
+    get_pool_asset_list(env, DEFAULT_POOL_ID)
 }
 
 pub fn add_to_asset_list(env: &Env, asset: &Address) {
-    let mut list: Vec<Address> = env
-        .storage()
-        .instance()
-        .get(&DataKey::AssetList)
-        .unwrap_or_else(|| Vec::new(env));
-    list.push_back(asset.clone());
-    env.storage().instance().set(&DataKey::AssetList, &list);
-}
-
-/// Update the ltoken_address for a given asset in its AssetConfig.
-pub fn update_ltoken_address(env: &Env, asset: &Address, ltoken: &Address) {
-    let mut config = read_asset_config(env, asset).expect("Asset not registered");
-    config.ltoken_address = ltoken.clone();
-    write_asset_config(env, asset, &config);
+    add_to_pool_asset_list(env, DEFAULT_POOL_ID, asset)
 }
