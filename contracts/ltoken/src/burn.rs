@@ -20,4 +20,8 @@ pub fn burn(env: Env, from: Address, amount: i128) {
         .checked_sub(amount)
         .expect("LToken: total supply underflow");
     storage.set(&DataKey::TotalSupply, &new_total_supply);
+
+    let total_underlying: i128 = storage.get(&DataKey::TotalUnderlyingDeposited).unwrap_or(0);
+    let new_total_underlying = total_underlying.saturating_sub(amount);
+    storage.set(&DataKey::TotalUnderlyingDeposited, &new_total_underlying);
 }

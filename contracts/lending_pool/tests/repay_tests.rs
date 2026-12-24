@@ -6,6 +6,8 @@ use interest_rate_model::{InterestRateModel, InterestRateModelClient};
 
 use common::{deploy_market, MockOracle, MockTokenClient};
 
+const SCALE: i128 = 1_000_000_000_000_000_000;
+
 /// Shared setup: registers the IRM, LendingPool, MockOracle, a MockToken
 /// (as the underlying asset), and a real LToken.
 /// Returns `(lp, admin, asset, user)`.
@@ -15,14 +17,9 @@ fn setup(env: &Env) -> (LendingPoolClient<'_>, Address, Address, Address) {
 
     let irm_id = env.register_contract(None, InterestRateModel);
     let irm = InterestRateModelClient::new(env, &irm_id);
-    let br: u32 = 200;
-    let sl1: u32 = 1000;
-    let sl2: u32 = 30000;
-    let opt: u32 = 8000;
-    irm.initialize(&br, &sl1, &sl2, &opt);
+    irm.initialize(&200, &1000, &30000, &8000);
 
     let oracle_id = env.register_contract(None, MockOracle);
-
     let lp = LendingPoolClient::new(env, &env.register_contract(None, LendingPool));
     lp.initialize(&admin, &oracle_id, &irm_id);
 
@@ -31,7 +28,8 @@ fn setup(env: &Env) -> (LendingPoolClient<'_>, Address, Address, Address) {
     let token = MockTokenClient::new(env, &asset);
 
     env.mock_all_auths();
-    token.mint(&admin, &100_000_000_000_000_000_000i128);
+    token.mint(&admin, &(100 * SCALE));
+    token.mint(&user, &(100 * SCALE));
     lp.add_asset(&asset, &ltoken_id, &7500, &8000, &500, &1000);
 
     (lp, admin, asset, user)
@@ -43,21 +41,12 @@ fn test_full_repayment_clears_debt() {
     let (lp, admin, asset, user) = setup(&env);
     env.mock_all_auths();
 
-    // Deposit and borrow to set up debt
-    lp.deposit(&admin, &asset, &10_000_000_000_000_000_000i128);
+    lp.deposit(&admin, &asset, &(10 * SCALE));
+    lp.deposit(&user, &asset, &(10 * SCALE));
+    lp.borrow(&user, &asset, &(3 * SCALE));
 
-    let borrow_amount = 3_000_000_000_000_000_000i128;
-    lp.borrow(&user, &asset, &borrow_amount);
-
-    // Full repayment
-    let repay_amount = 3_000_000_000_000_000_000i128;
-    lp.repay(&user, &asset, &repay_amount);
-
-    // Check debt is cleared
-    let user_borrow = env.as_contract(&lp.address, || {
-        lending_pool::storage::get_user_borrow(&env, &user, &asset)
-    });
-    assert_eq!(user_borrow, 0, "Full repayment should clear all debt");
+    lp.repay(&user, &asset, &(3 * SCALE));
+    assert_eq!(lp.get_user_borrow(&user, &asset), 0);
 }
 
 #[test]
@@ -66,37 +55,31 @@ fn test_partial_repayment_reduces_debt() {
     let (lp, admin, asset, user) = setup(&env);
     env.mock_all_auths();
 
-    // Deposit and borrow
-    lp.deposit(&admin, &asset, &10_000_000_000_000_000_000i128);
+    lp.deposit(&admin, &asset, &(10 * SCALE));
+    lp.deposit(&user, &asset, &(10 * SCALE));
+    lp.borrow(&user, &asset, &(3 * SCALE));
 
-    let borrow_amount = 3_000_000_000_000_000_000i128;
-    lp.borrow(&user, &asset, &borrow_amount);
-
-    // Partial repayment (2 out of 3 tokens)
-    let repay_amount = 2_000_000_000_000_000_000i128;
-    lp.repay(&user, &asset, &repay_amount);
-
-    // Check remaining debt
-    let user_borrow = env.as_contract(&lp.address, || {
-        lending_pool::storage::get_user_borrow(&env, &user, &asset)
-    });
-    assert_eq!(user_borrow, 1_000_000_000_000_000_000i128, "Partial repayment should reduce debt");
+    lp.repay(&user, &asset, &(2 * SCALE));
+    assert_eq!(lp.get_user_borrow(&user, &asset), SCALE);
 }
 
 #[test]
-#[should_panic]
 fn test_repay_more_than_debt_caps_at_debt() {
     let env = Env::default();
     let (lp, admin, asset, user) = setup(&env);
     env.mock_all_auths();
 
-    // Deposit and borrow 2 tokens
-    lp.deposit(&admin, &asset, &10_000_000_000_000_000_000i128);
+    let token = MockTokenClient::new(&env, &asset);
 
-    let borrow_amount = 2_000_000_000_000_000_000i128;
-    lp.borrow(&user, &asset, &borrow_amount);
+    lp.deposit(&admin, &asset, &(10 * SCALE));
+    lp.deposit(&user, &asset, &(10 * SCALE));
+    lp.borrow(&user, &asset, &(2 * SCALE));
 
-    // Try to repay 5 tokens (more than owed) - should panic or cap at 2
-    let repay_amount = 5_000_000_000_000_000_000i128;
-    lp.repay(&user, &asset, &repay_amount);
+    let balance_before = token.balance(&user);
+    // Try to repay 5 tokens when only 2 are owed; should only pull 2 tokens.
+    lp.repay(&user, &asset, &(5 * SCALE));
+    let balance_after = token.balance(&user);
+
+    assert_eq!(lp.get_user_borrow(&user, &asset), 0);
+    assert_eq!(balance_before - balance_after, 2 * SCALE);
 }

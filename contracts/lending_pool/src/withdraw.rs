@@ -1,17 +1,23 @@
-use soroban_sdk::{Env, Address};
+use soroban_sdk::{Address, Env, Symbol};
 
-use crate::{health, math::mul_div, math::SCALE, storage};
+use crate::{
+    accrual::{accrue_interest, from_scaled, to_scaled},
+    external::LTokenClient,
+    health,
+    math::{mul_div, SCALE},
+    storage,
+    token::TokenClient,
+};
 
 /// Withdraw deposited collateral (up to available liquidity).
 ///
 /// 1. Accrue interest first
-/// 2. Check user has sufficient lToken balance
+/// 2. Check user has sufficient deposit balance
 /// 3. Check protocol has sufficient liquidity
-/// 4. Check resulting health factor remains >= 1e18 after withdrawal
+/// 4. Update state and verify resulting health factor remains >= 1e18
 /// 5. Burn lTokens from withdrawer
 /// 6. Transfer underlying asset to withdrawer
-/// 7. Update `AssetState.total_deposits` and `UserPosition.deposits`
-/// 8. Emit event
+/// 7. Emit event
 pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
     withdrawer.require_auth();
 
@@ -19,75 +25,53 @@ pub fn withdraw(env: Env, withdrawer: Address, asset: Address, amount: i128) {
         panic!("withdraw: amount must be positive");
     }
 
-    // Accrue interest first
     accrue_interest(&env, &asset);
 
-    // Get asset config and state
-    let state = storage::read_asset_state(&env, &asset).expect("Asset state not initialized");
+    let config = storage::read_asset_config(&env, &asset).expect("Asset not registered");
+    let mut state = storage::read_asset_state(&env, &asset).expect("Asset state not initialized");
 
-    // Check user has sufficient lToken balance
-    let user_ltoken_balance = storage::get_user_deposit(&env, &withdrawer, &asset);
-    if user_ltoken_balance < amount {
-        panic!("withdraw: insufficient lToken balance");
+    let user_scaled_deposit = storage::get_user_deposit(&env, &withdrawer, &asset);
+    let user_actual_deposit = from_scaled(user_scaled_deposit, state.deposit_index);
+    if user_actual_deposit < amount {
+        panic!("withdraw: insufficient deposit balance");
     }
 
-    // Check protocol has sufficient liquidity
     let total_liquidity = state.total_deposits - state.total_borrows;
     if total_liquidity < amount {
         panic!("withdraw: insufficient liquidity");
     }
 
-    // Check resulting health factor remains >= 1e18 after withdrawal
-    let current_hf = health::get_health_factor(&env, &withdrawer);
-    // After withdrawal, health should still be >= 1.0
-    // We approximate by checking that the new health factor would still be valid
-    let hf_after = current_hf; // Simplified - full calculation would need new state
-    if hf_after < 1_000_000_000_000_000_000i128 {
+    // Update balances before checking post-withdrawal solvency.
+    if amount == user_actual_deposit {
+        storage::set_user_deposit(&env, &withdrawer, &asset, 0);
+    } else {
+        let scaled_withdraw = to_scaled(amount, state.deposit_index);
+        storage::set_user_deposit(
+            &env,
+            &withdrawer,
+            &asset,
+            user_scaled_deposit.saturating_sub(scaled_withdraw),
+        );
+    }
+
+    state.total_deposits = state.total_deposits.saturating_sub(amount);
+    storage::write_asset_state(&env, &asset, &state);
+
+    let hf_after = health::get_health_factor(&env, &withdrawer);
+    if hf_after < SCALE {
         panic!("withdraw: health factor would drop below 1.0");
     }
 
-    // Burn lTokens from withdrawer
-    // Note: In a full implementation, we'd call ltoken.burn(&withdrawer, &amount)
-    // For now, we just track the burn by reducing the user's deposit
-    let user_new_deposit = user_ltoken_balance - amount;
-    storage::set_user_deposit(&env, &withdrawer, &asset, user_new_deposit);
+    let ltoken_client = LTokenClient::new(&env, &config.ltoken_address);
+    let exchange_rate = ltoken_client.exchange_rate();
+    let ltoken_amount = mul_div(amount, SCALE, exchange_rate);
+    ltoken_client.burn(&withdrawer, &ltoken_amount);
 
-    // Update state
-    let mut new_state = state.clone();
-    new_state.total_deposits -= amount;
-    storage::write_asset_state(&env, &asset, &new_state);
+    let token_client = TokenClient::new(&env, &asset);
+    token_client.transfer(&env.current_contract_address(), &withdrawer, &amount);
 
-    // Emit event (disabled - Topics trait issue)
-    // env.events().publish(Symbol::new(&env, "withdraw"), (&withdrawer, &asset, amount));
-}
-
-/// Internal interest accrual function (shared with deposit, borrow, and repay)
-fn accrue_interest(env: &Env, asset: &Address) {
-    let mut state = storage::read_asset_state(env, asset).expect("Asset not registered");
-    let now = env.ledger().timestamp();
-    let elapsed = now.saturating_sub(state.last_update_timestamp);
-
-    if elapsed == 0 || state.total_deposits == 0 {
-        state.last_update_timestamp = now;
-        storage::write_asset_state(env, asset, &state);
-        return;
-    }
-
-    let irm_address = storage::read_interest_rate_model(env).expect("IRM not set");
-    let irm = crate::external::InterestRateModelClient::new(env, &irm_address);
-
-    let borrow_rate = irm.get_borrow_rate(&state.total_deposits, &state.total_borrows);
-    let seconds_per_year: i128 = 31_536_000i128;
-    let accrual = mul_div(borrow_rate, elapsed as i128, seconds_per_year);
-
-    // Update borrow_index:  borrow_index *= (1 + accrual / SCALE)
-    let new_borrow_index = mul_div(state.borrow_index, SCALE + accrual, SCALE);
-    state.borrow_index = new_borrow_index;
-
-    // Update deposit_index with the same accrual factor
-    let new_deposit_index = mul_div(state.deposit_index, SCALE + accrual, SCALE);
-    state.deposit_index = new_deposit_index;
-
-    state.last_update_timestamp = now;
-    storage::write_asset_state(env, asset, &state);
+    env.events().publish(
+        (Symbol::new(&env, "withdraw"), withdrawer, asset),
+        amount,
+    );
 }

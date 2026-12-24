@@ -92,12 +92,17 @@ fn test_liquidation_flow_seizes_collateral() {
     assert_eq!(engine.max_liquidatable_amount(&borrower, &usdc), 20 * SCALE);
 
     let debt_before = lp.get_user_borrow(&borrower, &usdc);
+    let usdc_token = MockTokenClient::new(&env, &usdc);
+    let liquidator_usdc_before = usdc_token.balance(&liquidator);
     let collateral_before = env.as_contract(&lp.address, || {
         lending_pool::storage::get_user_deposit(&env, &borrower, &xlm)
     });
 
     // Liquidator covers 10 USDC of the borrower's debt.
     engine.liquidate(&liquidator, &borrower, &usdc, &xlm, &(10 * SCALE));
+
+    // Liquidator actually paid 10 USDC to the pool.
+    assert_eq!(liquidator_usdc_before - usdc_token.balance(&liquidator), 10 * SCALE);
 
     // Debt reduced by repaid amount.
     let debt_after = lp.get_user_borrow(&borrower, &usdc);

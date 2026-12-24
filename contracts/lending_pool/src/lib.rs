@@ -2,6 +2,7 @@
 
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
+pub mod accrual;
 pub mod borrow;
 pub mod deposit;
 pub mod external;
@@ -218,7 +219,7 @@ impl LendingPoolTrait for LendingPool {
     }
 
     fn get_user_borrow(env: Env, user: Address, asset: Address) -> i128 {
-        storage::get_user_borrow(&env, &user, &asset)
+        health::get_user_borrow_actual(&env, &user, &asset)
     }
 
     fn get_asset_price(env: Env, asset: Address) -> i128 {
