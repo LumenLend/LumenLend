@@ -110,6 +110,18 @@ pub trait LendingPoolTrait {
     /// Set the LiquidationEngine contract address (admin only).
     fn set_liquidation_engine(env: Env, engine: Address);
 
+    /// Propose a new admin (step 1 of 2-step transfer, current admin only).
+    fn propose_admin(env: Env, new_admin: Address);
+
+    /// Accept the pending admin role (step 2 of 2-step transfer).
+    fn accept_admin(env: Env);
+
+    /// Propose a new PriceOracle with a 24-hour timelock (admin only).
+    fn propose_oracle(env: Env, new_oracle: Address);
+
+    /// Execute a pending PriceOracle update after its timelock has elapsed (admin only).
+    fn execute_oracle_update(env: Env);
+
     /// Execute a liquidation in the default pool. Callable only by LiquidationEngine.
     fn execute_liquidation(
         env: Env,
@@ -336,6 +348,39 @@ impl LendingPoolTrait for LendingPool {
         let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
         admin.require_auth();
         storage::write_liquidation_engine(&env, &engine);
+    }
+
+    fn propose_admin(env: Env, new_admin: Address) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::write_pending_admin(&env, &new_admin);
+    }
+
+    fn accept_admin(env: Env) {
+        let pending = storage::read_pending_admin(&env)
+            .expect("LendingPool: no pending admin");
+        pending.require_auth();
+        storage::write_admin(&env, &pending);
+        storage::clear_pending_admin(&env);
+    }
+
+    fn propose_oracle(env: Env, new_oracle: Address) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        let eta = env.ledger().timestamp() + 86_400;
+        storage::write_pending_oracle(&env, &new_oracle, eta);
+    }
+
+    fn execute_oracle_update(env: Env) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        let (new_oracle, eta) = storage::read_pending_oracle(&env)
+            .expect("LendingPool: no pending oracle");
+        if env.ledger().timestamp() < eta {
+            panic!("LendingPool: oracle timelock not elapsed");
+        }
+        storage::write_oracle(&env, &new_oracle);
+        storage::clear_pending_oracle(&env);
     }
 
     fn execute_liquidation(

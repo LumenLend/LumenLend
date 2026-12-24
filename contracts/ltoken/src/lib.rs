@@ -114,11 +114,17 @@ impl LTokenTrait for LToken {
             return 1_000_000_000_000_000_000i128;
         }
         let total_underlying: i128 = storage.get(&DataKey::TotalUnderlyingDeposited).unwrap_or(0);
-        total_underlying
-            .checked_mul(1_000_000_000_000_000_000i128)
-            .expect("LToken: overflow")
-            .checked_div(total_supply)
-            .expect("LToken: division by zero")
+        if total_underlying == total_supply {
+            return 1_000_000_000_000_000_000i128;
+        }
+        if let Some(prod) = total_underlying.checked_mul(1_000_000_000_000_000_000i128) {
+            return prod / total_supply;
+        }
+        // Fallback for large 18-decimal balances: split to avoid 128-bit overflow.
+        let scale = 1_000_000_000_000_000_000i128;
+        let q = total_underlying / total_supply;
+        let r = total_underlying % total_supply;
+        q * scale + (r * scale) / total_supply
     }
 
     fn transfer(env: Env, from: Address, to: Address, amount: i128) {

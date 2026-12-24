@@ -46,7 +46,9 @@ pub struct AssetState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DataKey {
     Admin,
+    PendingAdmin,
     Oracle,
+    PendingOracle,
     InterestRateModel,
     LiquidationEngine,
     NextPoolId,
@@ -247,6 +249,32 @@ pub fn read_oracle(env: &Env) -> Option<Address> {
 
 pub fn write_oracle(env: &Env, oracle: &Address) {
     env.storage().instance().set(&DataKey::Oracle, oracle);
+}
+
+pub fn read_pending_admin(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::PendingAdmin)
+}
+
+pub fn write_pending_admin(env: &Env, admin: &Address) {
+    env.storage().instance().set(&DataKey::PendingAdmin, admin);
+}
+
+pub fn clear_pending_admin(env: &Env) {
+    env.storage().instance().remove(&DataKey::PendingAdmin);
+}
+
+pub fn read_pending_oracle(env: &Env) -> Option<(Address, u64)> {
+    env.storage().instance().get(&DataKey::PendingOracle)
+}
+
+pub fn write_pending_oracle(env: &Env, oracle: &Address, eta: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PendingOracle, &(oracle.clone(), eta));
+}
+
+pub fn clear_pending_oracle(env: &Env) {
+    env.storage().instance().remove(&DataKey::PendingOracle);
 }
 
 pub fn read_interest_rate_model(env: &Env) -> Option<Address> {
