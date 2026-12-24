@@ -1,13 +1,22 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CONTRACT_IDS } from "@/lib/constants";
-import { readContract } from "@/lib/contract-call";
+import { CONTRACT_IDS, SUPPORTED_ASSETS } from "@/lib/constants";
+import { invokeContract, readContract } from "@/lib/contract-call";
+import { parseUnits } from "@/lib/format";
+import { useWallet } from "@/hooks/useWallet";
 
 export interface HealthFactor {
   healthFactor: bigint;
   totalCollateralUsd: bigint;
   totalDebtUsd: bigint;
+}
+
+export interface LendingPoolActionParams {
+  from: string;
+  asset: string;
+  amount: string;
+  decimals?: number;
 }
 
 function toBigInt(value: unknown): bigint {
@@ -18,6 +27,12 @@ function toBigInt(value: unknown): bigint {
       : typeof value === "string"
         ? BigInt(value)
         : 0n;
+}
+
+function resolveDecimals(assetAddress: string, explicitDecimals?: number): number {
+  if (typeof explicitDecimals === "number") return explicitDecimals;
+  const matched = SUPPORTED_ASSETS.find((a) => a.address === assetAddress);
+  return matched?.decimals ?? 7;
 }
 
 export function useTotalCollateral(address: string) {
@@ -63,22 +78,31 @@ export function useHealthFactor(address: string) {
           totalDebtUsd: 0n,
         };
       }
-      const result = await readContract({
-        contractId: CONTRACT_IDS.lendingPool,
-        method: "get_health_factor",
-        args: [address],
-      });
-      if (!result.isOk) {
-        return {
-          healthFactor: 0n,
-          totalCollateralUsd: 0n,
-          totalDebtUsd: 0n,
-        };
-      }
+
+      const [hfResult, collateralResult, debtResult] = await Promise.all([
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_health_factor",
+          args: [address],
+        }),
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_total_collateral_usd",
+          args: [address],
+        }),
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_total_debt_usd",
+          args: [address],
+        }),
+      ]);
+
       return {
-        healthFactor: toBigInt(result.value),
-        totalCollateralUsd: toBigInt(result.value),
-        totalDebtUsd: 0n,
+        healthFactor: hfResult.isOk ? toBigInt(hfResult.value) : 0n,
+        totalCollateralUsd: collateralResult.isOk
+          ? toBigInt(collateralResult.value)
+          : 0n,
+        totalDebtUsd: debtResult.isOk ? toBigInt(debtResult.value) : 0n,
       };
     },
     enabled: Boolean(address) && Boolean(CONTRACT_IDS.lendingPool),
@@ -89,27 +113,45 @@ function makeActionMutation({
   method,
   successMessage,
 }: {
-  method: string;
+  method: "deposit" | "borrow" | "repay" | "withdraw";
   successMessage: string;
 }) {
   return function useAction() {
     const queryClient = useQueryClient();
+    const { signTransaction } = useWallet();
+
     return useMutation({
       mutationFn: async ({
         from,
         asset,
         amount,
-      }: {
-        from: string;
-        asset: string;
-        amount: string;
-      }) => {
+        decimals,
+      }: LendingPoolActionParams) => {
         if (!CONTRACT_IDS.lendingPool) {
           throw new Error("LendingPool contract not configured");
         }
-        // Transaction construction + wallet signing is performed by the caller.
-        // The mutation resolves once the caller has executed the transaction.
-        return { from, asset, amount, method };
+        if (!from) {
+          throw new Error("Wallet is not connected");
+        }
+        if (!asset) {
+          throw new Error("Asset address is not configured");
+        }
+
+        const unitDecimals = resolveDecimals(asset, decimals);
+        const amountUnits = parseUnits(amount, unitDecimals);
+        if (amountUnits <= 0n) {
+          throw new Error("Amount must be greater than zero");
+        }
+
+        const txResult = await invokeContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method,
+          args: [from, asset, amountUnits],
+          source: from,
+          signTransaction,
+        });
+
+        return { from, asset, amount, amountUnits, method, txResult };
       },
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: ["lendingPool"] });

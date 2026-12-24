@@ -1,4 +1,4 @@
-import { Networks, Transaction } from "@stellar/stellar-sdk";
+import { Networks, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { SorobanRpc } from "@stellar/stellar-sdk";
 import { SOROBAN_RPC_URL, STELLAR_NETWORK } from "@/lib/constants";
 
@@ -34,6 +34,28 @@ export async function submitTransaction(
   const prepared = await rpcServer.prepareTransaction(tx);
 
   const sendResponse = await rpcServer.sendTransaction(prepared);
+  if (sendResponse.status === "PENDING") {
+    return pollForResult(sendResponse.hash);
+  }
+
+  if (sendResponse.errorResult) {
+    throw new Error(`Transaction failed: ${sendResponse.errorResult.toString()}`);
+  }
+
+  throw new Error(
+    `Transaction send failed with status: ${sendResponse.status}`
+  );
+}
+
+export async function sendSignedTransaction(
+  signedXdr: string
+): Promise<SubmitTransactionResult> {
+  const tx = TransactionBuilder.fromXDR(
+    signedXdr,
+    getNetworkPassphrase()
+  ) as Transaction;
+
+  const sendResponse = await rpcServer.sendTransaction(tx);
   if (sendResponse.status === "PENDING") {
     return pollForResult(sendResponse.hash);
   }

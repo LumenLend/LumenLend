@@ -1,5 +1,6 @@
 import {
   Account,
+  Address,
   Operation,
   Transaction,
   TransactionBuilder,
@@ -9,25 +10,44 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { SorobanRpc } from "@stellar/stellar-sdk";
-import { rpcServer, getNetworkPassphrase } from "@/lib/stellar";
+import {
+  rpcServer,
+  getNetworkPassphrase,
+  sendSignedTransaction,
+  SubmitTransactionResult,
+} from "@/lib/stellar";
 
 export interface ContractCallResult {
   isOk: boolean;
   value: unknown;
 }
 
+function toScVal(arg: unknown): xdr.ScVal {
+  if (typeof arg === "bigint") {
+    return nativeToScVal(arg, { type: "i128" });
+  }
+  if (
+    typeof arg === "string" &&
+    arg.length === 56 &&
+    (arg.startsWith("G") || arg.startsWith("C"))
+  ) {
+    return Address.fromString(arg).toScVal();
+  }
+  return nativeToScVal(arg);
+}
+
 function buildInvokeTx(
   contractId: string,
   method: string,
   args: unknown[],
-  source: string
+  sourceAccount: Account
 ): Transaction {
-  const scAddr = nativeToScVal(contractId, { type: "address" }).address();
+  const scAddr = Address.fromString(contractId).toScVal().address();
 
   const invokeArgs = new xdr.InvokeContractArgs({
     contractAddress: scAddr,
     functionName: method,
-    args: args.map((arg) => nativeToScVal(arg)),
+    args: args.map(toScVal),
   });
 
   const hostFunction = xdr.HostFunction.hostFunctionTypeInvokeContract(
@@ -39,13 +59,10 @@ function buildInvokeTx(
     auth: [],
   });
 
-  return new TransactionBuilder(
-    new Account(source, "0"),
-    {
-      fee: "100",
-      networkPassphrase: getNetworkPassphrase(),
-    }
-  )
+  return new TransactionBuilder(sourceAccount, {
+    fee: "100",
+    networkPassphrase: getNetworkPassphrase(),
+  })
     .addOperation(operation)
     .setTimeout(TimeoutInfinite)
     .build();
@@ -67,7 +84,7 @@ export async function readContract({
   }
 
   try {
-    const tx = buildInvokeTx(contractId, method, args, source);
+    const tx = buildInvokeTx(contractId, method, args, new Account(source, "0"));
     const simulation = await rpcServer.simulateTransaction(tx);
 
     if (SorobanRpc.Api.isSimulationError(simulation)) {
@@ -83,4 +100,37 @@ export async function readContract({
   } catch {
     return { isOk: false, value: undefined };
   }
+}
+
+export async function invokeContract({
+  contractId,
+  method,
+  args = [],
+  source,
+  signTransaction,
+}: {
+  contractId: string;
+  method: string;
+  args?: unknown[];
+  source: string;
+  signTransaction: (xdr: string, publicKeys: string[]) => Promise<string>;
+}): Promise<SubmitTransactionResult> {
+  if (!contractId) {
+    throw new Error("Contract ID is not configured");
+  }
+  if (!source) {
+    throw new Error("Wallet address is required");
+  }
+
+  const account = await rpcServer.getAccount(source);
+  const tx = buildInvokeTx(contractId, method, args, account);
+  const prepared = await rpcServer.prepareTransaction(tx);
+  const signedXdr = await signTransaction(prepared.toXDR(), [source]);
+  const result = await sendSignedTransaction(signedXdr);
+
+  if (result.status === "FAILED") {
+    throw new Error(`Contract call '${method}' failed`);
+  }
+
+  return result;
 }
