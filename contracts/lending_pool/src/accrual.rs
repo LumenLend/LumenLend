@@ -40,6 +40,11 @@ pub fn accrue_interest_in_pool(env: &Env, pool_id: u32, asset: &Address) {
     let reserve_cut = mul_div(interest_earned, config.reserve_factor as i128, BPS_DENOMINATOR);
     let depositor_interest = interest_earned - reserve_cut;
 
+    if reserve_cut > 0 {
+        let prev_reserve = storage::read_pool_reserve(env, pool_id, asset);
+        storage::write_pool_reserve(env, pool_id, asset, prev_reserve + reserve_cut);
+    }
+
     let deposit_accrual = mul_div(depositor_interest, SCALE, state.total_deposits);
 
     state.borrow_index = mul_div(state.borrow_index, SCALE + borrow_accrual, SCALE);

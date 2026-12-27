@@ -85,7 +85,13 @@ pub enum DataKey {
     PoolMember(u32, Address),
     PoolAssetConfig(u32, Address),
     PoolAssetCaps(u32, Address),
+    PoolLiquidityCapBps(u32, Address),
     PoolFxRiskConfig(u32, Address),
+    PoolReserve(u32, Address),
+    PoolBackstopAssets(u32, Address),
+    PoolBackstopTotalShares(u32, Address),
+    PoolBackstopUserShares(u32, Address, Address),
+    PoolBadDebt(u32, Address),
     PoolAssetState(u32, Address),
     PoolUserDeposit(u32, Address, Address),
     PoolUserBorrow(u32, Address, Address),
@@ -196,6 +202,102 @@ pub fn write_pool_fx_risk_config(
     env.storage()
         .instance()
         .set(&DataKey::PoolFxRiskConfig(pool_id, asset.clone()), config);
+}
+
+// ---------------------------------------------------------------------------
+// Liquidity-fed cap, reserve, backstop & bad-debt helpers
+// ---------------------------------------------------------------------------
+
+pub fn read_pool_liquidity_cap_bps(env: &Env, pool_id: u32, asset: &Address) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolLiquidityCapBps(pool_id, asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_liquidity_cap_bps(env: &Env, pool_id: u32, asset: &Address, cap_bps: u32) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolLiquidityCapBps(pool_id, asset.clone()), &cap_bps);
+}
+
+pub fn read_pool_reserve(env: &Env, pool_id: u32, asset: &Address) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolReserve(pool_id, asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_reserve(env: &Env, pool_id: u32, asset: &Address, amount: i128) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolReserve(pool_id, asset.clone()), &amount);
+}
+
+pub fn read_pool_backstop_assets(env: &Env, pool_id: u32, asset: &Address) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolBackstopAssets(pool_id, asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_backstop_assets(env: &Env, pool_id: u32, asset: &Address, amount: i128) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolBackstopAssets(pool_id, asset.clone()), &amount);
+}
+
+pub fn read_pool_backstop_total_shares(env: &Env, pool_id: u32, asset: &Address) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolBackstopTotalShares(pool_id, asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_backstop_total_shares(env: &Env, pool_id: u32, asset: &Address, shares: i128) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolBackstopTotalShares(pool_id, asset.clone()), &shares);
+}
+
+pub fn read_pool_backstop_user_shares(
+    env: &Env,
+    pool_id: u32,
+    user: &Address,
+    asset: &Address,
+) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PoolBackstopUserShares(pool_id, user.clone(), asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_backstop_user_shares(
+    env: &Env,
+    pool_id: u32,
+    user: &Address,
+    asset: &Address,
+    shares: i128,
+) {
+    let key = DataKey::PoolBackstopUserShares(pool_id, user.clone(), asset.clone());
+    if shares == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &shares);
+    }
+}
+
+pub fn read_pool_bad_debt(env: &Env, pool_id: u32, asset: &Address) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolBadDebt(pool_id, asset.clone()))
+        .unwrap_or(0)
+}
+
+pub fn write_pool_bad_debt(env: &Env, pool_id: u32, asset: &Address, amount: i128) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolBadDebt(pool_id, asset.clone()), &amount);
 }
 
 // ---------------------------------------------------------------------------

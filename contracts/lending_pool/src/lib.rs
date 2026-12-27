@@ -3,6 +3,7 @@
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
 pub mod accrual;
+pub mod backstop;
 pub mod borrow;
 pub mod deposit;
 pub mod external;
@@ -59,6 +60,53 @@ pub trait LendingPoolTrait {
 
     /// Returns the supply and borrow caps for an asset within a pool.
     fn get_pool_asset_caps(env: Env, pool_id: u32, asset: Address) -> AssetCaps;
+
+    /// Set the dynamic liquidity-fed supply cap ratio (in bps of oracle-reported USD liquidity).
+    /// Admin only; 0 = disabled.
+    fn set_pool_liquidity_cap_bps(env: Env, pool_id: u32, asset: Address, cap_bps: u32);
+
+    /// Returns the effective supply cap (min of static cap and dynamic liquidity-fed cap).
+    fn get_effective_supply_cap(env: Env, pool_id: u32, asset: Address) -> i128;
+
+    /// Deposit `amount` of `asset` into the pool's backstop insurance module. Returns minted shares.
+    fn deposit_backstop(
+        env: Env,
+        pool_id: u32,
+        staker: Address,
+        asset: Address,
+        amount: i128,
+    ) -> i128;
+
+    /// Withdraw `shares` from the pool's backstop insurance module. Returns underlying amount.
+    fn withdraw_backstop(
+        env: Env,
+        pool_id: u32,
+        staker: Address,
+        asset: Address,
+        shares: i128,
+    ) -> i128;
+
+    /// Cover uncollateralized bad debt using the reserve -> backstop -> bad-debt waterfall.
+    /// Returns `(from_reserve, from_backstop, residual_bad_debt)`.
+    fn cover_bad_debt(
+        env: Env,
+        pool_id: u32,
+        borrower: Address,
+        debt_asset: Address,
+        debt_amount: i128,
+    ) -> (i128, i128, i128);
+
+    /// Returns total assets held in the pool's backstop module for `asset`.
+    fn get_backstop_balance(env: Env, pool_id: u32, asset: Address) -> i128;
+
+    /// Returns a staker's backstop share balance for `asset` in `pool_id`.
+    fn get_user_backstop_shares(env: Env, pool_id: u32, staker: Address, asset: Address) -> i128;
+
+    /// Returns accrued protocol reserves for `asset` in `pool_id`.
+    fn get_pool_reserve(env: Env, pool_id: u32, asset: Address) -> i128;
+
+    /// Returns cumulative uncovered bad debt for `asset` in `pool_id`.
+    fn get_pool_bad_debt(env: Env, pool_id: u32, asset: Address) -> i128;
 
     /// Configure anchor-specific FX / RWA risk parameters for an asset in a pool (admin only).
     fn set_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address, config: FxRiskConfig);
@@ -298,6 +346,67 @@ impl LendingPoolTrait for LendingPool {
 
     fn get_pool_asset_caps(env: Env, pool_id: u32, asset: Address) -> AssetCaps {
         storage::read_pool_asset_caps(&env, pool_id, &asset)
+    }
+
+    fn set_pool_liquidity_cap_bps(env: Env, pool_id: u32, asset: Address, cap_bps: u32) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_asset_config(&env, pool_id, &asset)
+            .expect("LendingPool: asset not registered in pool");
+        if cap_bps > 10_000 {
+            panic!("LendingPool: liquidity cap bps exceeds 100%");
+        }
+        storage::write_pool_liquidity_cap_bps(&env, pool_id, &asset, cap_bps);
+    }
+
+    fn get_effective_supply_cap(env: Env, pool_id: u32, asset: Address) -> i128 {
+        deposit::get_effective_supply_cap(&env, pool_id, &asset)
+    }
+
+    fn deposit_backstop(
+        env: Env,
+        pool_id: u32,
+        staker: Address,
+        asset: Address,
+        amount: i128,
+    ) -> i128 {
+        backstop::deposit_backstop(env, pool_id, staker, asset, amount)
+    }
+
+    fn withdraw_backstop(
+        env: Env,
+        pool_id: u32,
+        staker: Address,
+        asset: Address,
+        shares: i128,
+    ) -> i128 {
+        backstop::withdraw_backstop(env, pool_id, staker, asset, shares)
+    }
+
+    fn cover_bad_debt(
+        env: Env,
+        pool_id: u32,
+        borrower: Address,
+        debt_asset: Address,
+        debt_amount: i128,
+    ) -> (i128, i128, i128) {
+        backstop::cover_bad_debt(env, pool_id, borrower, debt_asset, debt_amount)
+    }
+
+    fn get_backstop_balance(env: Env, pool_id: u32, asset: Address) -> i128 {
+        storage::read_pool_backstop_assets(&env, pool_id, &asset)
+    }
+
+    fn get_user_backstop_shares(env: Env, pool_id: u32, staker: Address, asset: Address) -> i128 {
+        storage::read_pool_backstop_user_shares(&env, pool_id, &staker, &asset)
+    }
+
+    fn get_pool_reserve(env: Env, pool_id: u32, asset: Address) -> i128 {
+        storage::read_pool_reserve(&env, pool_id, &asset)
+    }
+
+    fn get_pool_bad_debt(env: Env, pool_id: u32, asset: Address) -> i128 {
+        storage::read_pool_bad_debt(&env, pool_id, &asset)
     }
 
     fn set_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address, config: FxRiskConfig) {

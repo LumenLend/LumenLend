@@ -126,6 +126,13 @@ pub fn get_price(env: &Env, asset: &Address) -> i128 {
     env.invoke_contract::<i128>(&oracle, &Symbol::new(env, "get_price"), args)
 }
 
+/// Get the observed market liquidity (18-decimal USD) from the configured PriceOracle.
+pub fn get_asset_liquidity(env: &Env, asset: &Address) -> i128 {
+    let oracle = storage::read_oracle(env).expect("LendingPool: oracle not set");
+    let args: Vec<Val> = (asset.clone(),).into_val(env);
+    env.invoke_contract::<i128>(&oracle, &Symbol::new(env, "get_asset_liquidity"), args)
+}
+
 /// Execute a liquidation within a specific pool on behalf of the LiquidationEngine.
 pub fn execute_liquidation_in_pool(
     env: &Env,

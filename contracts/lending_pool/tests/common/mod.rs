@@ -6,6 +6,8 @@ use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
 pub enum OracleDataKey {
     /// Per-asset price override in 18-decimal fixed-point.
     Price(Address),
+    /// Per-asset liquidity override in 18-decimal USD.
+    Liquidity(Address),
 }
 
 #[contract]
@@ -14,6 +16,8 @@ pub struct MockOracle;
 pub trait MockOracleTrait {
     fn set_price(env: Env, asset: Address, price: i128);
     fn get_price(env: Env, asset: Address) -> i128;
+    fn set_asset_liquidity(env: Env, asset: Address, liquidity_usd: i128);
+    fn get_asset_liquidity(env: Env, asset: Address) -> i128;
 }
 
 #[contractimpl]
@@ -27,6 +31,19 @@ impl MockOracleTrait for MockOracle {
             .instance()
             .get(&OracleDataKey::Price(asset))
             .unwrap_or(1_000_000_000_000_000_000i128)
+    }
+
+    fn set_asset_liquidity(env: Env, asset: Address, liquidity_usd: i128) {
+        env.storage()
+            .instance()
+            .set(&OracleDataKey::Liquidity(asset), &liquidity_usd);
+    }
+
+    fn get_asset_liquidity(env: Env, asset: Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&OracleDataKey::Liquidity(asset))
+            .unwrap_or(0)
     }
 }
 

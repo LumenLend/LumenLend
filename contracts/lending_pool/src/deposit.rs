@@ -3,10 +3,37 @@ use soroban_sdk::{Address, Env, Symbol};
 use crate::{
     accrual::{accrue_interest_in_pool, to_scaled},
     external::LTokenClient,
+    health,
     math::{mul_div, SCALE},
     storage,
     token::TokenClient,
 };
+
+/// Compute the effective supply cap for `(pool_id, asset)`, taking the minimum
+/// of the static `supply_cap` (if > 0) and the dynamic liquidity-fed cap
+/// (`oracle.get_asset_liquidity(asset) * liquidity_cap_bps / 10_000 / price`)
+/// when `liquidity_cap_bps > 0`. Returns `0` for unlimited.
+pub fn get_effective_supply_cap(env: &Env, pool_id: u32, asset: &Address) -> i128 {
+    let static_cap = storage::read_pool_asset_caps(env, pool_id, asset).supply_cap;
+    let liq_cap_bps = storage::read_pool_liquidity_cap_bps(env, pool_id, asset);
+    if liq_cap_bps == 0 {
+        return static_cap;
+    }
+
+    let liq_usd = health::get_asset_liquidity(env, asset);
+    let price = health::get_price(env, asset);
+    if price <= 0 {
+        panic!("deposit: invalid oracle price for liquidity cap");
+    }
+    let liq_cap_usd = mul_div(liq_usd, liq_cap_bps as i128, 10_000);
+    let liq_cap_tokens = mul_div(liq_cap_usd, SCALE, price);
+
+    if static_cap > 0 && static_cap < liq_cap_tokens {
+        static_cap
+    } else {
+        liq_cap_tokens
+    }
+}
 
 /// Deposit `amount` of `asset` into `pool_id` and mint lTokens to `depositor`.
 pub fn deposit_in_pool(
@@ -33,8 +60,9 @@ pub fn deposit_in_pool(
 
     let mut state =
         storage::read_pool_asset_state(&env, pool_id, &asset).expect("Asset not registered");
-    let caps = storage::read_pool_asset_caps(&env, pool_id, &asset);
-    if caps.supply_cap > 0 && state.total_deposits + amount > caps.supply_cap {
+    let liq_cap_bps = storage::read_pool_liquidity_cap_bps(&env, pool_id, &asset);
+    let effective_cap = get_effective_supply_cap(&env, pool_id, &asset);
+    if (effective_cap > 0 || liq_cap_bps > 0) && state.total_deposits + amount > effective_cap {
         panic!("deposit: exceeds supply cap");
     }
 

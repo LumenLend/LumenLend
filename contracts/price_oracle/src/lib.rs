@@ -105,6 +105,9 @@ pub trait PriceOracleTrait {
     /// Admin only.
     fn set_asset_liquidity(env: Env, asset: Address, liquidity_usd: i128);
 
+    /// Returns the observed market liquidity (18-decimal USD) for `asset`.
+    fn get_asset_liquidity(env: Env, asset: Address) -> i128;
+
     /// Returns the Reflector feed contract used for `asset`.
     fn get_asset_feed(env: Env, asset: Address) -> Address;
 
@@ -232,6 +235,13 @@ impl PriceOracleTrait for PriceOracle {
         env.storage()
             .instance()
             .set(&DataKey::AssetLiquidity(asset), &liquidity_usd);
+    }
+
+    fn get_asset_liquidity(env: Env, asset: Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::AssetLiquidity(asset))
+            .unwrap_or(0)
     }
 
     fn get_asset_feed(env: Env, asset: Address) -> Address {
