@@ -260,16 +260,22 @@ pub fn write_pool_backstop_total_shares(env: &Env, pool_id: u32, asset: &Address
         .set(&DataKey::PoolBackstopTotalShares(pool_id, asset.clone()), &shares);
 }
 
+const PERSISTENT_BUMP_AMOUNT: u32 = 518_400; // ~30 days
+const PERSISTENT_LIFETIME_THRESHOLD: u32 = 259_200; // ~15 days
+
 pub fn read_pool_backstop_user_shares(
     env: &Env,
     pool_id: u32,
     user: &Address,
     asset: &Address,
 ) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::PoolBackstopUserShares(pool_id, user.clone(), asset.clone()))
-        .unwrap_or(0)
+    let persistent = env.storage().persistent();
+    let key = DataKey::PoolBackstopUserShares(pool_id, user.clone(), asset.clone());
+    let shares = persistent.get(&key).unwrap_or(0);
+    if shares > 0 {
+        persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+    }
+    shares
 }
 
 pub fn write_pool_backstop_user_shares(
@@ -279,11 +285,13 @@ pub fn write_pool_backstop_user_shares(
     asset: &Address,
     shares: i128,
 ) {
+    let persistent = env.storage().persistent();
     let key = DataKey::PoolBackstopUserShares(pool_id, user.clone(), asset.clone());
     if shares == 0 {
-        env.storage().persistent().remove(&key);
+        persistent.remove(&key);
     } else {
-        env.storage().persistent().set(&key, &shares);
+        persistent.set(&key, &shares);
+        persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
     }
 }
 

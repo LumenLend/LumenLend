@@ -1,6 +1,6 @@
 use soroban_sdk::{Address, Env};
 
-use crate::DataKey;
+use crate::{DataKey, PERSISTENT_BUMP_AMOUNT, PERSISTENT_LIFETIME_THRESHOLD};
 
 pub fn mint(env: Env, to: Address, amount: i128) {
     if amount < 0 {
@@ -32,4 +32,5 @@ pub fn mint(env: Env, to: Address, amount: i128) {
         .checked_add(amount)
         .expect("LToken: balance overflow");
     persistent.set(&key, &new_balance);
+    persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
 }

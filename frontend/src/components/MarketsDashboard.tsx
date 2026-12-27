@@ -4,6 +4,7 @@ import { useState } from "react";
 import { SUPPORTED_ASSETS } from "@/lib/constants";
 import { formatApy, formatUnits, formatUsd } from "@/lib/format";
 import { MarketTable, type MarketColumn } from "@/components/MarketTable";
+import { SafetyBackstopCard } from "@/components/SafetyBackstopCard";
 import { useWallet } from "@/hooks/useWallet";
 import {
   usePoolMarkets,
@@ -101,6 +102,8 @@ export function MarketsDashboard() {
       <section>
         <MarketTable rows={markets} loading={!prices && !poolMarkets} />
       </section>
+
+      <SafetyBackstopCard poolId={poolId} />
     </div>
   );
 }

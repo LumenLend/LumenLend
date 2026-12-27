@@ -8,6 +8,7 @@ import { usePositions } from "@/hooks/usePositions";
 import { useHealthFactor } from "@/hooks/useLendingPool";
 import { PositionCard } from "@/components/PositionCard";
 import { HealthFactorBar } from "@/components/HealthFactorBar";
+import { SafetyBackstopCard } from "@/components/SafetyBackstopCard";
 
 export default function PositionsPage() {
   const { address, isConnected } = useWallet();
@@ -93,6 +94,8 @@ export default function PositionsPage() {
           <span>{formatUsd(healthFactor?.totalDebtUsd ?? 0n)}</span>
         </div>
       </section>
+
+      <SafetyBackstopCard poolId={0} />
     </div>
   );
 }

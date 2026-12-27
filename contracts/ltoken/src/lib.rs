@@ -6,6 +6,10 @@ mod mint;
 mod burn;
 
 const DEFAULT_DECIMALS: u32 = 7;
+/// ~30 days of ledgers (assuming ~5s ledger close time).
+pub(crate) const PERSISTENT_BUMP_AMOUNT: u32 = 518_400;
+/// Extend TTL when remaining lifetime drops below ~15 days.
+pub(crate) const PERSISTENT_LIFETIME_THRESHOLD: u32 = 259_200;
 
 #[contract]
 pub struct LToken;
@@ -97,10 +101,13 @@ pub trait LTokenTrait {
 
 impl LToken {
     fn read_balance(env: &Env, owner: &Address) -> i128 {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Balance(owner.clone()))
-            .unwrap_or(0)
+        let persistent = env.storage().persistent();
+        let key = DataKey::Balance(owner.clone());
+        let bal = persistent.get(&key).unwrap_or(0);
+        if bal > 0 {
+            persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        }
+        bal
     }
 
     fn write_balance(env: &Env, owner: &Address, amount: i128) {
@@ -110,6 +117,7 @@ impl LToken {
             persistent.remove(&key);
         } else {
             persistent.set(&key, &amount);
+            persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         }
     }
 
@@ -121,9 +129,12 @@ impl LToken {
                 return 0;
             }
         }
-        persistent
-            .get(&DataKey::Allowance(owner.clone(), spender.clone()))
-            .unwrap_or(0)
+        let key = DataKey::Allowance(owner.clone(), spender.clone());
+        let val = persistent.get(&key).unwrap_or(0);
+        if val > 0 {
+            persistent.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        }
+        val
     }
 }
 
@@ -295,6 +306,11 @@ impl LTokenTrait for LToken {
             persistent.remove(&allowance_key);
         } else {
             persistent.set(&allowance_key, &amount);
+            persistent.extend_ttl(
+                &allowance_key,
+                PERSISTENT_LIFETIME_THRESHOLD,
+                PERSISTENT_BUMP_AMOUNT,
+            );
         }
         persistent.remove(&expiry_key);
     }
@@ -322,6 +338,16 @@ impl LTokenTrait for LToken {
         } else {
             persistent.set(&allowance_key, &amount);
             persistent.set(&expiry_key, &expiration_ledger);
+            persistent.extend_ttl(
+                &allowance_key,
+                PERSISTENT_LIFETIME_THRESHOLD,
+                PERSISTENT_BUMP_AMOUNT,
+            );
+            persistent.extend_ttl(
+                &expiry_key,
+                PERSISTENT_LIFETIME_THRESHOLD,
+                PERSISTENT_BUMP_AMOUNT,
+            );
         }
     }
 
