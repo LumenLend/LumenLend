@@ -162,10 +162,12 @@ invoke "${INTEREST_RATE_MODEL_CONTRACT_ID}" \
   --slope2 30000 \
   --optimal_utilization 8000
 
-# PriceOracle: wrap the Reflector contract.
+# PriceOracle: wrap the Reflector contract with admin-gated safety controls.
 invoke "${PRICE_ORACLE_CONTRACT_ID}" \
-  initialize \
-  --reflector_contract "${REFLECTOR_CONTRACT_ID}"
+  initialize_with_admin \
+  --admin "${ADMIN_ADDRESS}" \
+  --reflector_contract "${REFLECTOR_CONTRACT_ID}" \
+  --max_price_age 300
 
 # lTokens (XLM + USDC). The underlying asset ids should be added to .env as
 # XLM_ASSET_CONTRACT_ID and USDC_ASSET_CONTRACT_ID before running.
@@ -214,9 +216,10 @@ invoke "${LENDING_POOL_CONTRACT_ID}" \
   --liquidation_bonus 500 \
   --reserve_factor 1000
 
-# LiquidationEngine: register the lending pool, then authorize the pool.
+# LiquidationEngine: register admin + lending pool, then authorize the pool.
 invoke "${LIQUIDATION_ENGINE_CONTRACT_ID}" \
-  initialize \
+  initialize_with_admin \
+  --admin "${ADMIN_ADDRESS}" \
   --lending_pool "${LENDING_POOL_CONTRACT_ID}"
 
 invoke "${LENDING_POOL_CONTRACT_ID}" \

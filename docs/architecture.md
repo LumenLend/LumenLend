@@ -15,12 +15,12 @@ protocol safe and composable.
 
 | Contract | Role | Key Interfaces |
 |---|---|---|
-| `LendingPool` | Central entry point; isolated/permissioned pools, positions, timelocks | `deposit`, `borrow`, `repay`, `withdraw`, `create_pool`, `propose_admin`, `propose_oracle` |
-| `LToken` | SEP-41 receipt token minted to depositors | `mint`, `burn`, `balance`, `exchange_rate` |
+| `LendingPool` | Central entry point; isolated/permissioned pools, caps, backstop, FX risk, timelocks | `deposit`, `borrow`, `repay`, `withdraw`, `create_pool`, `set_pool_metadata`, `set_pool_frozen`, `set_pool_asset_caps`, `set_pool_liquidity_cap_bps`, `set_pool_fx_risk_config`, `deposit_backstop`, `withdraw_backstop`, `cover_bad_debt`, `propose_admin`, `propose_oracle` |
+| `LToken` | SEP-41 receipt token (`persistent()` balances/allowances, metadata, expiring approvals) | `mint`, `burn`, `balance`, `name`, `symbol`, `decimals`, `approve_with_expiration`, `exchange_rate` |
 | `InterestRateModel` | Computes utilization-based rates | `get_borrow_rate`, `get_supply_rate`, `get_utilization_rate` |
-| `LiquidationEngine` | Direct and swap-assisted liquidations | `liquidate`, `liquidate_with_swap`, `is_liquidatable`, `max_liquidatable_amount` |
-| `PriceOracle` | Multi-feed Reflector wrapper (crypto + FX feeds) | `get_price`, `get_prices`, `set_asset_feed`, `last_updated` |
-| `SwapAdapter` | Soroswap-compatible DEX router adapter | `initialize`, `set_router`, `swap` |
+| `LiquidationEngine` | Direct and multi-hop swap-assisted liquidations (fail-closed admin) | `initialize_with_admin`, `set_swap_adapter`, `liquidate`, `liquidate_with_swap`, `liquidate_with_swap_path`, `is_liquidatable`, `max_liquidatable_amount` |
+| `PriceOracle` | Multi-source hardened Reflector wrapper (median, deviation, bounds, pause, liquidity floor) | `initialize_with_admin`, `set_asset_feed`, `set_secondary_feeds`, `set_manual_price`, `set_paused`, `set_asset_paused`, `set_max_deviation_bps`, `set_price_bounds`, `set_min_liquidity`, `set_asset_liquidity`, `get_price`, `get_prices` |
+| `SwapAdapter` | Soroswap-compatible direct & multi-hop DEX router adapter | `initialize`, `set_router`, `swap`, `swap_path` |
 
 ```
                          ┌──────────────────────────┐

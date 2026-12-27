@@ -5,34 +5,44 @@
 
 ## Executive Summary
 
-LumenLend brings the first serious, audited, **permissionless lending layer to
-Soroban**. Stellar processes billions in payments and hosts a thriving
-stablecoin ecosystem, yet builders and holders have no composable on-chain
-lending primitive to put that liquidity to work. LumenLend fills that gap with
-a non-custodial borrow/lend protocol — deposits earn yield, collateral unlocks
-leverage, and an open liquidation market keeps the system solvent.
+LumenLend is a **safety-first, modular lending layer for Soroban** focused on
+Stellar's real differentiators: FX stablecoins (USDC, EURC, BRLT), tokenized
+RWAs/Treasuries, and hardened risk infrastructure. Rather than duplicating a
+generic money market, LumenLend prioritizes multi-source oracle hardening,
+circuit breakers, dynamic liquidity-fed caps, a share-based bad-debt backstop,
+and multi-hop swap-assisted liquidations.
 
 ## Problem
 
-- **Idle capital.** XLM, USDC, and EURC holders on Stellar cannot earn yield
-  without moving off-chain.
-- **No leverage.** Ecosystem teams building on Soroban cannot borrow against
-  their assets — a missing foundational building block for nearly every DeFi
-  app (leverage, yield strategies, structured products).
-- **DeFi gap.** Every mature ecosystem (Ethereum, Solana, Cosmos) has a
-  lending primitive; Stellar is the outlier.
-- **Ecosystem immaturity.** Institutional players evaluating Stellar observe
-  the missing DeFi money-primitive layer.
+- **Oracle & thin-liquidity vulnerability.** Single-feed lending pools on
+  illiquid SDEX pairs have suffered costly manipulation exploits (e.g., the
+  February 2026 YieldBlox pool incident).
+- **FX & RWA risk mismatch.** Anchor-issued stablecoins and tokenized
+  treasuries carry FX volatility and settlement-window risk that standard
+  crypto pools do not model.
+- **Static caps & bad-debt gaps.** Pools need dynamic liquidity-fed supply
+  caps and a clear reserve → backstop → bad-debt waterfall before onboarding
+  institutional capital.
+- **Multi-hop liquidation routing.** Non-USD collateral/debt pairs require
+  explicit multi-hop DEX paths (`[USTRY, USDC, EURC]`) rather than assuming
+  direct liquidity.
 
 ## Solution
 
-1. A **permissionless lending pool** — deposit and earn variable APY.
-2. **Collateralized borrowing** — borrow against deposited assets within
-   per-asset LTV bounds.
-3. A **utilization-based interest rate model** (kinked, Compound/Aave-style)
-   that prices risk dynamically and protects liquidity.
-4. An **open liquidation market** with per-asset thresholds and bonuses.
-5. **lTokens (SEP-41)** — composable, interest-bearing receipt tokens.
+1. **Isolated & permissioned pools** with `PoolMetadata` compliance flags and
+   emergency freeze controls (`set_pool_frozen`).
+2. **Hardened `PriceOracle`** — multi-source median aggregation, deviation
+   limits, staleness checks, min/max depeg/NAV bounds, thin-liquidity floors,
+   pause circuit breakers, and fail-closed admin auth.
+3. **Dynamic liquidity-fed supply caps** — `min(static_cap, oracle_liquidity * cap_bps / price)`.
+4. **Bad-debt backstop module** — share-based insurance stake pool draining
+   `PoolReserve` → `PoolBackstopAssets` → `PoolBadDebt` on uncollateralized debt.
+5. **Anchor FX/RWA risk configs** — volatility haircuts applied in health
+   factor calculation (`FxRiskConfig`).
+6. **Multi-hop swap-assisted liquidations** via `SwapAdapter.swap_path` and
+   `LiquidationEngine.liquidate_with_swap_path`.
+7. **Scalable SEP-41 `LToken`** using `persistent()` storage for balances and
+   allowances, metadata getters, and expiring approvals.
 
 ## Why It Works on Stellar
 

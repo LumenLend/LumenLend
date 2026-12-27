@@ -58,26 +58,26 @@ LumenLend is inspired by the architecture of Aave and Compound but is purpose-bu
 
 ## Problem Statement
 
-The Stellar network processes billions of dollars in payments and remittances annually and hosts a thriving stablecoin ecosystem (USDC, EURC, and others). Yet despite this liquidity, **there is no mature, audited, decentralized lending protocol on Soroban**.
+Stellar processes billions of dollars in payments and remittances annually and hosts a thriving stablecoin and tokenized RWA ecosystem (USDC, EURC, BRLT, tokenized Treasuries/MMFs). While foundational lending primitives like Blend exist on Soroban, recent oracle-manipulation incidents on thinly traded collateral have highlighted the need for **safety-first risk controls tailored to Stellar's FX and RWA markets**:
 
-This creates several pain points:
-
-- **Idle capital**: Stellar asset holders cannot put their XLM, USDC, or other tokens to productive use by earning yield.
-- **No leverage**: Traders and builders cannot borrow against existing holdings to access liquidity without selling.
-- **DeFi gap**: Developers building on Stellar cannot compose with a lending primitive — a foundational building block for virtually every DeFi application (leverage, yield strategies, structured products).
-- **Ecosystem immaturity**: The absence of a lending layer signals incompleteness to institutional players and developers evaluating Stellar for DeFi.
+- **Single-oracle & thin-liquidity risk**: Pools relying on a single price feed without deviation limits, liquidity floors, or circuit breakers are vulnerable to spot-market manipulation.
+- **FX & RWA risk mismatch**: Anchor-issued stablecoins and tokenized treasuries carry FX volatility and settlement-window risk that standard crypto pools do not model.
+- **Static caps & bad-debt gaps**: Without dynamic liquidity-fed supply caps and a reserve → backstop → bad-debt waterfall, thinly traded assets can leave protocols undercollateralized.
+- **Complex liquidation routing**: Non-USD collateral/debt pairs need multi-hop DEX routing rather than assuming direct 2-token liquidity.
 
 ---
 
 ## Solution
 
-LumenLend fills this gap by providing:
+LumenLend provides a modular, safety-first Soroban lending protocol built around those exact gaps:
 
-1. A **permissionless lending pool** where anyone can deposit assets and earn interest.
-2. A **collateralized borrowing system** where depositors can borrow other assets against their collateral.
-3. A **utilization-based variable interest rate model** that algorithmically prices risk.
-4. An **open liquidation market** that incentivizes third parties to keep the protocol solvent.
-5. A **receipt token system (lTokens)** that represent depositor positions and can be composed with other protocols.
+1. **Isolated & permissioned pools** supporting crypto, FX/stablecoin, and RWA/Treasury asset classes with compliance metadata and emergency freeze controls.
+2. **Hardened multi-source `PriceOracle`** with median aggregation, cross-source deviation limits, staleness checks, min/max depeg/NAV bounds, thin-liquidity guards, and fail-closed admin auth.
+3. **Dynamic liquidity-fed supply caps** (`min(static_cap, oracle_liquidity * cap_bps / price)`) plus per-asset borrow caps.
+4. **Bad-debt backstop module** using a strict waterfall: accrued protocol reserves → share-based backstop stake pool (socialized pro-rata) → residual bad-debt accounting.
+5. **Anchor FX/RWA risk parameters** (`FxRiskConfig`) applying volatility haircuts directly in health-factor math.
+6. **Multi-hop swap-assisted liquidations** via `SwapAdapter.swap_path` and `LiquidationEngine.liquidate_with_swap_path`.
+7. **SEP-41 `LToken` receipt tokens** with `persistent()` storage for balances/allowances, metadata getters, and expiring approvals.
 
 ---
 
@@ -92,10 +92,12 @@ LumenLend fills this gap by providing:
 - 🩺 **Health Factor Monitoring** — Real-time position health tracking to prevent unexpected liquidations
 
 ### Risk Management
-- 🔒 **Overcollateralization** — All loans require collateral above the Loan-to-Value (LTV) threshold
-- ⚠️ **Liquidation Engine** — Undercollateralized positions can be liquidated by anyone for a bonus
-- 🔮 **Reflector Oracle Integration** — Real-time, decentralized price feeds via [Reflector Protocol](https://reflector.network)
-- 📊 **Per-Asset Risk Parameters** — Each asset has individually configured LTV, liquidation threshold, and liquidation bonus
+- 🔒 **Overcollateralization & FX Haircuts** — Per-asset LTV, liquidation threshold, liquidation bonus, plus anchor-specific `fx_volatility_haircut_bps` applied in health factor checks
+- 🛡️ **Oracle Hardening & Circuit Breakers** — Multi-source medianization, cross-source deviation limits, staleness checks, min/max depeg/NAV bounds, thin-liquidity floors, and global/per-asset pause flags
+- 📏 **Dynamic Liquidity-Fed Caps** — Effective supply caps scale automatically as `min(static_cap, oracle_liquidity * cap_bps / price)`, alongside static borrow caps
+- 🧯 **Bad-Debt Backstop Waterfall** — Share-based backstop insurance stake pool covering uncollateralized debt via `reserves → backstop → bad_debt`
+- ⚠️ **Multi-Hop Liquidation Engine** — Direct and multi-hop swap-assisted liquidations via `SwapAdapter` with close factor enforcement
+- 🧩 **Fail-Closed Auth & Timelocks** — Two-step admin transfer, 24h oracle update timelock, and fail-closed admin checks on `PriceOracle` and `LiquidationEngine`
 
 ### Developer & Ecosystem
 - 🧩 **Composable** — lTokens and the lending pool are designed for composability with other Soroban protocols

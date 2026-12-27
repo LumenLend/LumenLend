@@ -264,3 +264,152 @@ export const useWithdraw = makeActionMutation({
   method: "withdraw",
   successMessage: "Withdraw submitted successfully",
 });
+
+export interface BackstopActionParams {
+  from: string;
+  asset: string;
+  amount: string;
+  decimals?: number;
+  poolId?: number;
+}
+
+export interface PoolSafetyInfo {
+  effectiveSupplyCap: bigint;
+  backstopBalance: bigint;
+  poolReserve: bigint;
+  poolBadDebt: bigint;
+}
+
+export function usePoolSafetyInfo(poolId: number, asset: string) {
+  return useQuery<PoolSafetyInfo>({
+    queryKey: ["lendingPool", "safety", poolId, asset],
+    queryFn: async () => {
+      if (!asset || !CONTRACT_IDS.lendingPool) {
+        return {
+          effectiveSupplyCap: 0n,
+          backstopBalance: 0n,
+          poolReserve: 0n,
+          poolBadDebt: 0n,
+        };
+      }
+
+      const [capRes, backstopRes, reserveRes, badDebtRes] = await Promise.all([
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_effective_supply_cap",
+          args: [poolId, asset],
+        }),
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_backstop_balance",
+          args: [poolId, asset],
+        }),
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_pool_reserve",
+          args: [poolId, asset],
+        }),
+        readContract({
+          contractId: CONTRACT_IDS.lendingPool,
+          method: "get_pool_bad_debt",
+          args: [poolId, asset],
+        }),
+      ]);
+
+      return {
+        effectiveSupplyCap: capRes.isOk ? toBigInt(capRes.value) : 0n,
+        backstopBalance: backstopRes.isOk ? toBigInt(backstopRes.value) : 0n,
+        poolReserve: reserveRes.isOk ? toBigInt(reserveRes.value) : 0n,
+        poolBadDebt: badDebtRes.isOk ? toBigInt(badDebtRes.value) : 0n,
+      };
+    },
+    enabled: Boolean(asset) && Boolean(CONTRACT_IDS.lendingPool),
+    refetchInterval: REFRESH_INTERVAL_MS,
+  });
+}
+
+export function useUserBackstopShares(
+  poolId: number,
+  staker: string,
+  asset: string
+) {
+  return useQuery({
+    queryKey: ["lendingPool", "backstopShares", poolId, staker, asset],
+    queryFn: async () => {
+      if (!staker || !asset || !CONTRACT_IDS.lendingPool) return 0n;
+      const res = await readContract({
+        contractId: CONTRACT_IDS.lendingPool,
+        method: "get_user_backstop_shares",
+        args: [poolId, staker, asset],
+      });
+      return res.isOk ? toBigInt(res.value) : 0n;
+    },
+    enabled: Boolean(staker) && Boolean(asset) && Boolean(CONTRACT_IDS.lendingPool),
+  });
+}
+
+export function useDepositBackstop() {
+  const queryClient = useQueryClient();
+  const { signTransaction } = useWallet();
+
+  return useMutation({
+    mutationFn: async ({
+      from,
+      asset,
+      amount,
+      decimals,
+      poolId = 0,
+    }: BackstopActionParams) => {
+      if (!CONTRACT_IDS.lendingPool) {
+        throw new Error("LendingPool contract not configured");
+      }
+      const amountUnits = parseUnits(amount, resolveDecimals(asset, decimals));
+      if (amountUnits <= 0n) {
+        throw new Error("Amount must be greater than zero");
+      }
+      return invokeContract({
+        contractId: CONTRACT_IDS.lendingPool,
+        method: "deposit_backstop",
+        args: [poolId, from, asset, amountUnits],
+        source: from,
+        signTransaction,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lendingPool"] });
+    },
+  });
+}
+
+export function useWithdrawBackstop() {
+  const queryClient = useQueryClient();
+  const { signTransaction } = useWallet();
+
+  return useMutation({
+    mutationFn: async ({
+      from,
+      asset,
+      amount,
+      decimals,
+      poolId = 0,
+    }: BackstopActionParams) => {
+      if (!CONTRACT_IDS.lendingPool) {
+        throw new Error("LendingPool contract not configured");
+      }
+      const shareUnits = parseUnits(amount, resolveDecimals(asset, decimals));
+      if (shareUnits <= 0n) {
+        throw new Error("Shares must be greater than zero");
+      }
+      return invokeContract({
+        contractId: CONTRACT_IDS.lendingPool,
+        method: "withdraw_backstop",
+        args: [poolId, from, asset, shareUnits],
+        source: from,
+        signTransaction,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lendingPool"] });
+    },
+  });
+}

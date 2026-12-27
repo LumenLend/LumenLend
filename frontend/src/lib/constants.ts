@@ -54,6 +54,7 @@ export const CONTRACT_IDS = {
   liquidationEngine:
     process.env.NEXT_PUBLIC_LIQUIDATION_ENGINE_CONTRACT_ID ?? "",
   priceOracle: process.env.NEXT_PUBLIC_PRICE_ORACLE_CONTRACT_ID ?? "",
+  swapAdapter: process.env.NEXT_PUBLIC_SWAP_ADAPTER_CONTRACT_ID ?? "",
 } as const;
 
 export const STELLAR_NETWORK =
