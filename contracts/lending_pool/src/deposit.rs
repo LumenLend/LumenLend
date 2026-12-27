@@ -31,6 +31,13 @@ pub fn deposit_in_pool(
         panic!("deposit: asset not active");
     }
 
+    let mut state =
+        storage::read_pool_asset_state(&env, pool_id, &asset).expect("Asset not registered");
+    let caps = storage::read_pool_asset_caps(&env, pool_id, &asset);
+    if caps.supply_cap > 0 && state.total_deposits + amount > caps.supply_cap {
+        panic!("deposit: exceeds supply cap");
+    }
+
     let token_client = TokenClient::new(&env, &asset);
     token_client.transfer_from(
         &env.current_contract_address(),
@@ -44,8 +51,6 @@ pub fn deposit_in_pool(
     let ltoken_amount = mul_div(amount, SCALE, exchange_rate);
     ltoken_client.mint(&depositor, &ltoken_amount);
 
-    let mut state =
-        storage::read_pool_asset_state(&env, pool_id, &asset).expect("Asset not registered");
     let scaled_deposit = to_scaled(amount, state.deposit_index);
     state.total_deposits += amount;
     storage::write_pool_asset_state(&env, pool_id, &asset, &state);

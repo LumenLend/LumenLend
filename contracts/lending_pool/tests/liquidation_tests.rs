@@ -39,7 +39,7 @@ fn scenario(
 
     let engine_id = env.register_contract(None, LiquidationEngine);
     let engine = LiquidationEngineClient::new(env, &engine_id);
-    engine.initialize(&lp.address);
+    engine.initialize_with_admin(&admin, &lp.address);
 
     env.mock_all_auths();
     lp.set_liquidation_engine(&engine.address);

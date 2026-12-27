@@ -116,3 +116,67 @@ fn test_permissioned_pool_allows_allowlisted_member_full_flow() {
     lp.repay_in_pool(&rwa_pool, &user, &asset, &(10 * SCALE));
     lp.withdraw_in_pool(&rwa_pool, &user, &asset, &(20 * SCALE));
 }
+
+#[test]
+#[should_panic(expected = "exceeds supply cap")]
+fn test_supply_cap_enforced() {
+    let env = Env::default();
+    let (lp, _admin, asset, user, _supplier) = setup(&env);
+    env.mock_all_auths();
+
+    lp.set_pool_asset_caps(&0, &asset, &(15 * SCALE), &0);
+    lp.deposit(&user, &asset, &(20 * SCALE));
+}
+
+#[test]
+#[should_panic(expected = "exceeds borrow cap")]
+fn test_borrow_cap_enforced() {
+    let env = Env::default();
+    let (lp, _admin, asset, user, supplier) = setup(&env);
+    env.mock_all_auths();
+
+    lp.deposit(&supplier, &asset, &(50 * SCALE));
+    lp.deposit(&user, &asset, &(20 * SCALE));
+    lp.set_pool_asset_caps(&0, &asset, &0, &(5 * SCALE));
+    lp.borrow(&user, &asset, &(10 * SCALE));
+}
+
+#[test]
+#[should_panic(expected = "pool is frozen")]
+fn test_frozen_pool_blocks_deposits() {
+    let env = Env::default();
+    let (lp, _admin, asset, user, _supplier) = setup(&env);
+    env.mock_all_auths();
+
+    lp.set_pool_frozen(&0, &true);
+    lp.deposit(&user, &asset, &(10 * SCALE));
+}
+
+#[test]
+fn test_fx_volatility_haircut_reduces_health_factor() {
+    let env = Env::default();
+    let (lp, _admin, asset, user, supplier) = setup(&env);
+    env.mock_all_auths();
+
+    lp.deposit(&supplier, &asset, &(50 * SCALE));
+    lp.deposit(&user, &asset, &(20 * SCALE));
+    lp.borrow(&user, &asset, &(10 * SCALE));
+
+    let hf_before = lp.get_health_factor(&user);
+
+    // Apply a 10% (1000 bps) FX volatility haircut for BRLT/EURC-style exposure.
+    let anchor = Address::generate(&env);
+    lp.set_pool_fx_risk_config(
+        &0,
+        &asset,
+        &lending_pool::storage::FxRiskConfig {
+            issuer_anchor: anchor,
+            currency_code: soroban_sdk::Symbol::new(&env, "BRLT"),
+            fx_volatility_haircut_bps: 1000,
+            settlement_window_secs: 3600,
+        },
+    );
+
+    let hf_after = lp.get_health_factor(&user);
+    assert!(hf_after < hf_before);
+}

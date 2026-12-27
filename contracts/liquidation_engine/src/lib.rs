@@ -7,6 +7,7 @@ pub mod calculator;
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DataKey {
+    Admin,
     LendingPool,
     SwapAdapter,
 }
@@ -16,6 +17,9 @@ const SCALE: i128 = 1_000_000_000_000_000_000;
 pub trait LiquidationEngineTrait {
     fn initialize(env: Env, lending_pool: Address);
 
+    fn initialize_with_admin(env: Env, admin: Address, lending_pool: Address);
+
+    /// Configure the SwapAdapter contract address. Admin only (fail-closed).
     fn set_swap_adapter(env: Env, adapter: Address);
 
     fn get_swap_adapter(env: Env) -> Option<Address>;
@@ -29,15 +33,28 @@ pub trait LiquidationEngineTrait {
         debt_amount: i128,
     );
 
-    /// Swap-assisted liquidation: seizes collateral from the pool, swaps it via
-    /// the configured SwapAdapter (SDEX/AMM router) into `debt_asset`, repays
-    /// the pool, and transfers any surplus profit to `liquidator`.
+    /// Swap-assisted liquidation (direct 2-token hop): seizes collateral from the pool,
+    /// swaps it via SwapAdapter into `debt_asset`, repays the pool, and transfers
+    /// any surplus profit to `liquidator`.
     fn liquidate_with_swap(
         env: Env,
         liquidator: Address,
         borrower: Address,
         debt_asset: Address,
         collateral_asset: Address,
+        debt_amount: i128,
+        min_debt_out: i128,
+    ) -> i128;
+
+    /// Multi-hop swap-assisted liquidation along an explicit DEX `path`
+    /// (e.g. `[USTRY, USDC, EURC]` or `[BRLT, USDC, XLM]`).
+    fn liquidate_with_swap_path(
+        env: Env,
+        liquidator: Address,
+        borrower: Address,
+        debt_asset: Address,
+        collateral_asset: Address,
+        path: Vec<Address>,
         debt_amount: i128,
         min_debt_out: i128,
     ) -> i128;
@@ -60,7 +77,18 @@ impl LiquidationEngineTrait for LiquidationEngine {
         storage.set(&DataKey::LendingPool, &lending_pool);
     }
 
+    fn initialize_with_admin(env: Env, admin: Address, lending_pool: Address) {
+        Self::initialize(env.clone(), lending_pool);
+        env.storage().instance().set(&DataKey::Admin, &admin);
+    }
+
     fn set_swap_adapter(env: Env, adapter: Address) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("LiquidationEngine: admin not set");
+        admin.require_auth();
         env.storage().instance().set(&DataKey::SwapAdapter, &adapter);
     }
 
@@ -112,7 +140,42 @@ impl LiquidationEngineTrait for LiquidationEngine {
         debt_amount: i128,
         min_debt_out: i128,
     ) -> i128 {
+        let mut path = Vec::new(&env);
+        path.push_back(collateral_asset.clone());
+        path.push_back(debt_asset.clone());
+        Self::liquidate_with_swap_path(
+            env,
+            liquidator,
+            borrower,
+            debt_asset,
+            collateral_asset,
+            path,
+            debt_amount,
+            min_debt_out,
+        )
+    }
+
+    fn liquidate_with_swap_path(
+        env: Env,
+        liquidator: Address,
+        borrower: Address,
+        debt_asset: Address,
+        collateral_asset: Address,
+        path: Vec<Address>,
+        debt_amount: i128,
+        min_debt_out: i128,
+    ) -> i128 {
         liquidator.require_auth();
+
+        if path.len() < 2 {
+            panic!("LiquidationEngine: swap path must contain at least 2 tokens");
+        }
+        if path.get(0).unwrap() != collateral_asset {
+            panic!("LiquidationEngine: swap path must start with collateral asset");
+        }
+        if path.get(path.len() - 1).unwrap() != debt_asset {
+            panic!("LiquidationEngine: swap path must end with debt asset");
+        }
 
         let adapter: Address = env
             .storage()
@@ -140,21 +203,32 @@ impl LiquidationEngineTrait for LiquidationEngine {
             &engine_addr,
         );
 
-        // 2. Swap collateral -> debt_asset via the SDEX/AMM SwapAdapter.
+        // 2. Swap collateral -> debt_asset via SwapAdapter (direct or multi-hop).
         let required_min = if min_debt_out > actual_debt {
             min_debt_out
         } else {
             actual_debt
         };
-        let debt_received = Self::invoke_swap(
-            &env,
-            &adapter,
-            &engine_addr,
-            &collateral_asset,
-            &debt_asset,
-            &collateral_to_seize,
-            &required_min,
-        );
+        let debt_received = if path.len() == 2 {
+            Self::invoke_swap(
+                &env,
+                &adapter,
+                &engine_addr,
+                &collateral_asset,
+                &debt_asset,
+                &collateral_to_seize,
+                &required_min,
+            )
+        } else {
+            Self::invoke_swap_path(
+                &env,
+                &adapter,
+                &engine_addr,
+                &path,
+                &collateral_to_seize,
+                &required_min,
+            )
+        };
         if debt_received < actual_debt {
             panic!("LiquidationEngine: swap output insufficient to cover debt");
         }
@@ -341,5 +415,23 @@ impl LiquidationEngine {
         )
             .into_val(env);
         env.invoke_contract::<i128>(adapter, &Symbol::new(env, "swap"), args)
+    }
+
+    fn invoke_swap_path(
+        env: &Env,
+        adapter: &Address,
+        from: &Address,
+        path: &Vec<Address>,
+        amount_in: &i128,
+        min_amount_out: &i128,
+    ) -> i128 {
+        let args: Vec<Val> = (
+            from.clone(),
+            path.clone(),
+            *amount_in,
+            *min_amount_out,
+        )
+            .into_val(env);
+        env.invoke_contract::<i128>(adapter, &Symbol::new(env, "swap_path"), args)
     }
 }

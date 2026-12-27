@@ -13,7 +13,10 @@ pub mod storage;
 pub mod token;
 pub mod withdraw;
 
-use storage::{read_pool_asset_config, DataKey, PoolConfig, DEFAULT_POOL_ID};
+use storage::{
+    read_pool_asset_config, AssetCaps, DataKey, FxRiskConfig, PoolConfig, PoolMetadata,
+    DEFAULT_POOL_ID,
+};
 
 #[contract]
 pub struct LendingPool;
@@ -35,6 +38,33 @@ pub trait LendingPoolTrait {
 
     /// Returns whether `member` is allowlisted in `pool_id`.
     fn is_pool_member(env: Env, pool_id: u32, member: Address) -> bool;
+
+    /// Set compliance / asset-class metadata for a pool (admin only).
+    fn set_pool_metadata(env: Env, pool_id: u32, metadata: PoolMetadata);
+
+    /// Returns compliance / asset-class metadata for a pool, if configured.
+    fn get_pool_metadata(env: Env, pool_id: u32) -> Option<PoolMetadata>;
+
+    /// Freeze or unfreeze a pool (admin emergency circuit breaker).
+    fn set_pool_frozen(env: Env, pool_id: u32, frozen: bool);
+
+    /// Set supply and borrow caps for an asset within a pool (admin only; 0 = unlimited).
+    fn set_pool_asset_caps(
+        env: Env,
+        pool_id: u32,
+        asset: Address,
+        supply_cap: i128,
+        borrow_cap: i128,
+    );
+
+    /// Returns the supply and borrow caps for an asset within a pool.
+    fn get_pool_asset_caps(env: Env, pool_id: u32, asset: Address) -> AssetCaps;
+
+    /// Configure anchor-specific FX / RWA risk parameters for an asset in a pool (admin only).
+    fn set_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address, config: FxRiskConfig);
+
+    /// Returns FX / RWA risk parameters for an asset in a pool, if configured.
+    fn get_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address) -> Option<FxRiskConfig>;
 
     /// Deposit an asset into the default pool (pool 0).
     fn deposit(env: Env, depositor: Address, asset: Address, amount: i128);
@@ -215,6 +245,74 @@ impl LendingPoolTrait for LendingPool {
 
     fn is_pool_member(env: Env, pool_id: u32, member: Address) -> bool {
         storage::is_pool_member(&env, pool_id, &member)
+    }
+
+    fn set_pool_metadata(env: Env, pool_id: u32, metadata: PoolMetadata) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_config(&env, pool_id).expect("LendingPool: pool not found");
+        storage::write_pool_metadata(&env, pool_id, &metadata);
+    }
+
+    fn get_pool_metadata(env: Env, pool_id: u32) -> Option<PoolMetadata> {
+        storage::read_pool_metadata(&env, pool_id)
+    }
+
+    fn set_pool_frozen(env: Env, pool_id: u32, frozen: bool) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_config(&env, pool_id).expect("LendingPool: pool not found");
+        let mut meta = storage::read_pool_metadata(&env, pool_id).unwrap_or(PoolMetadata {
+            asset_class: 0,
+            requires_kyc: false,
+            is_frozen: false,
+        });
+        meta.is_frozen = frozen;
+        storage::write_pool_metadata(&env, pool_id, &meta);
+    }
+
+    fn set_pool_asset_caps(
+        env: Env,
+        pool_id: u32,
+        asset: Address,
+        supply_cap: i128,
+        borrow_cap: i128,
+    ) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_asset_config(&env, pool_id, &asset)
+            .expect("LendingPool: asset not registered in pool");
+        if supply_cap < 0 || borrow_cap < 0 {
+            panic!("LendingPool: caps must be non-negative");
+        }
+        storage::write_pool_asset_caps(
+            &env,
+            pool_id,
+            &asset,
+            &AssetCaps {
+                supply_cap,
+                borrow_cap,
+            },
+        );
+    }
+
+    fn get_pool_asset_caps(env: Env, pool_id: u32, asset: Address) -> AssetCaps {
+        storage::read_pool_asset_caps(&env, pool_id, &asset)
+    }
+
+    fn set_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address, config: FxRiskConfig) {
+        let admin = storage::read_admin(&env).expect("LendingPool: not initialized");
+        admin.require_auth();
+        storage::read_pool_asset_config(&env, pool_id, &asset)
+            .expect("LendingPool: asset not registered in pool");
+        if config.fx_volatility_haircut_bps > 10_000 {
+            panic!("LendingPool: FX haircut exceeds 100%");
+        }
+        storage::write_pool_fx_risk_config(&env, pool_id, &asset, &config);
+    }
+
+    fn get_pool_fx_risk_config(env: Env, pool_id: u32, asset: Address) -> Option<FxRiskConfig> {
+        storage::read_pool_fx_risk_config(&env, pool_id, &asset)
     }
 
     fn deposit(env: Env, depositor: Address, asset: Address, amount: i128) {

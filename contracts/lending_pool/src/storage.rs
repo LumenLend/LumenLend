@@ -18,6 +18,34 @@ pub struct PoolConfig {
     pub is_active: bool,
 }
 
+/// Compliance and asset-class metadata for a lending pool.
+/// `asset_class`: 0 = Crypto, 1 = FX / Stablecoin, 2 = RWA / Tokenized Treasury.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolMetadata {
+    pub asset_class: u32,
+    pub requires_kyc: bool,
+    pub is_frozen: bool,
+}
+
+/// Per-asset supply and borrow caps within a pool (0 = unlimited).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetCaps {
+    pub supply_cap: i128,
+    pub borrow_cap: i128,
+}
+
+/// Anchor-specific FX / RWA risk parameters applied to collateral in a pool.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FxRiskConfig {
+    pub issuer_anchor: Address,
+    pub currency_code: soroban_sdk::Symbol,
+    pub fx_volatility_haircut_bps: u32,
+    pub settlement_window_secs: u64,
+}
+
 /// Risk parameters configured per supported asset within a pool.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,8 +81,11 @@ pub enum DataKey {
     LiquidationEngine,
     NextPoolId,
     PoolConfig(u32),
+    PoolMetadata(u32),
     PoolMember(u32, Address),
     PoolAssetConfig(u32, Address),
+    PoolAssetCaps(u32, Address),
+    PoolFxRiskConfig(u32, Address),
     PoolAssetState(u32, Address),
     PoolUserDeposit(u32, Address, Address),
     PoolUserBorrow(u32, Address, Address),
@@ -110,9 +141,61 @@ pub fn require_pool_access(env: &Env, pool_id: u32, user: &Address) {
     if !pool.is_active {
         panic!("LendingPool: pool is not active");
     }
+    if let Some(meta) = read_pool_metadata(env, pool_id) {
+        if meta.is_frozen {
+            panic!("LendingPool: pool is frozen");
+        }
+    }
     if pool.is_permissioned && !is_pool_member(env, pool_id, user) {
         panic!("LendingPool: address not allowlisted for permissioned pool");
     }
+}
+
+pub fn read_pool_metadata(env: &Env, pool_id: u32) -> Option<PoolMetadata> {
+    env.storage().instance().get(&DataKey::PoolMetadata(pool_id))
+}
+
+pub fn write_pool_metadata(env: &Env, pool_id: u32, meta: &PoolMetadata) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolMetadata(pool_id), meta);
+}
+
+pub fn read_pool_asset_caps(env: &Env, pool_id: u32, asset: &Address) -> AssetCaps {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolAssetCaps(pool_id, asset.clone()))
+        .unwrap_or(AssetCaps {
+            supply_cap: 0,
+            borrow_cap: 0,
+        })
+}
+
+pub fn write_pool_asset_caps(env: &Env, pool_id: u32, asset: &Address, caps: &AssetCaps) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolAssetCaps(pool_id, asset.clone()), caps);
+}
+
+pub fn read_pool_fx_risk_config(
+    env: &Env,
+    pool_id: u32,
+    asset: &Address,
+) -> Option<FxRiskConfig> {
+    env.storage()
+        .instance()
+        .get(&DataKey::PoolFxRiskConfig(pool_id, asset.clone()))
+}
+
+pub fn write_pool_fx_risk_config(
+    env: &Env,
+    pool_id: u32,
+    asset: &Address,
+    config: &FxRiskConfig,
+) {
+    env.storage()
+        .instance()
+        .set(&DataKey::PoolFxRiskConfig(pool_id, asset.clone()), config);
 }
 
 // ---------------------------------------------------------------------------

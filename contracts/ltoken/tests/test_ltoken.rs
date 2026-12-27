@@ -134,3 +134,29 @@ fn test_transfer_from() {
         assert_eq!(client.allowance(&owner, &spender), 0);
     });
 }
+
+#[test]
+fn test_sep41_metadata_and_decimals() {
+    with_ltoken(|env, client| {
+        assert_eq!(client.name(), String::from_str(env, "Test"));
+        assert_eq!(client.symbol(), String::from_str(env, "TST"));
+        assert_eq!(client.decimals(), 7);
+    });
+}
+
+#[test]
+fn test_approve_with_expiration_expires() {
+    with_ltoken(|env, client| {
+        use soroban_sdk::testutils::Ledger;
+        env.mock_all_auths();
+        let owner = Address::generate(env);
+        let spender = Address::generate(env);
+        client.mint(&owner, &100);
+        env.ledger().set_sequence_number(10);
+        client.approve_with_expiration(&owner, &spender, &40, &15);
+        assert_eq!(client.allowance(&owner, &spender), 40);
+
+        env.ledger().set_sequence_number(16);
+        assert_eq!(client.allowance(&owner, &spender), 0);
+    });
+}

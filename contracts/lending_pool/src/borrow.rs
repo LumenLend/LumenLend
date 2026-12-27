@@ -33,6 +33,10 @@ pub fn borrow_in_pool(
 
     let mut state = storage::read_pool_asset_state(&env, pool_id, &asset)
         .expect("Asset state not initialized");
+    let caps = storage::read_pool_asset_caps(&env, pool_id, &asset);
+    if caps.borrow_cap > 0 && state.total_borrows + amount > caps.borrow_cap {
+        panic!("borrow: exceeds borrow cap");
+    }
     let total_liquidity = state.total_deposits - state.total_borrows;
     if total_liquidity < amount {
         panic!("borrow: insufficient liquidity");

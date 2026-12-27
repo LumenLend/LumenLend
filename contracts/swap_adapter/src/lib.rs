@@ -21,13 +21,22 @@ pub trait SwapAdapterTrait {
     /// Returns the configured DEX router address.
     fn get_router(env: Env) -> Address;
 
-    /// Swap `amount_in` of `token_in` for at least `min_amount_out` of `token_out`,
-    /// pulling `token_in` from `from` and delivering `token_out` back to `from`.
+    /// Direct 2-token swap: pulls `token_in` from `from` and delivers `token_out` back to `from`.
     fn swap(
         env: Env,
         from: Address,
         token_in: Address,
         token_out: Address,
+        amount_in: i128,
+        min_amount_out: i128,
+    ) -> i128;
+
+    /// Multi-hop swap along `path` (e.g. `[USTRY, USDC, EURC]` or `[BRLT, USDC, XLM]`).
+    /// Pulls `path[0]` from `from` and delivers at least `min_amount_out` of `path[last]` back to `from`.
+    fn swap_path(
+        env: Env,
+        from: Address,
+        path: Vec<Address>,
         amount_in: i128,
         min_amount_out: i128,
     ) -> i128;
@@ -72,10 +81,29 @@ impl SwapAdapterTrait for SwapAdapter {
         amount_in: i128,
         min_amount_out: i128,
     ) -> i128 {
+        let mut path = Vec::new(&env);
+        path.push_back(token_in);
+        path.push_back(token_out);
+        Self::swap_path(env, from, path, amount_in, min_amount_out)
+    }
+
+    fn swap_path(
+        env: Env,
+        from: Address,
+        path: Vec<Address>,
+        amount_in: i128,
+        min_amount_out: i128,
+    ) -> i128 {
         from.require_auth();
         if amount_in <= 0 {
             panic!("SwapAdapter: amount_in must be positive");
         }
+        if path.len() < 2 {
+            panic!("SwapAdapter: path must contain at least 2 tokens");
+        }
+
+        let token_in = path.get(0).unwrap();
+        let token_out = path.get(path.len() - 1).unwrap();
 
         let router: Address = env
             .storage()
@@ -86,7 +114,8 @@ impl SwapAdapterTrait for SwapAdapter {
         let self_addr = env.current_contract_address();
 
         // Pull input tokens from `from` (e.g., LiquidationEngine).
-        let pull_args: Vec<Val> = (self_addr.clone(), from.clone(), self_addr.clone(), amount_in).into_val(&env);
+        let pull_args: Vec<Val> =
+            (self_addr.clone(), from.clone(), self_addr.clone(), amount_in).into_val(&env);
         env.invoke_contract::<()>(&token_in, &Symbol::new(&env, "transfer_from"), pull_args);
 
         // Approve router to spend `amount_in` of `token_in`.
@@ -100,12 +129,8 @@ impl SwapAdapterTrait for SwapAdapter {
             .into_val(&env);
         env.invoke_contract::<()>(&token_in, &Symbol::new(&env, "approve"), approve_args);
 
-        // Route swap via Soroswap-compatible `swap_exact_tokens_for_tokens`.
-        let mut path = Vec::new(&env);
-        path.push_back(token_in.clone());
-        path.push_back(token_out.clone());
+        // Route multi-hop swap via Soroswap-compatible `swap_exact_tokens_for_tokens`.
         let deadline = env.ledger().timestamp() + 300;
-
         let swap_args: Vec<Val> = (
             amount_in,
             min_amount_out,

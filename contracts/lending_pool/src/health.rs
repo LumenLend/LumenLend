@@ -33,12 +33,16 @@ fn compute_pool_health_factor(env: &Env, pool_id: u32, user: &Address, use_ltv: 
 
         if user_deposit > 0 {
             let deposit_usd = mul_div(user_deposit, price, SCALE);
-            let weight = if use_ltv {
+            let base_weight = if use_ltv {
                 config.ltv
             } else {
                 config.liquidation_threshold
             };
-            total_collateral_weighted += mul_div(deposit_usd, weight as i128, 10_000);
+            let haircut = storage::read_pool_fx_risk_config(env, pool_id, &asset)
+                .map(|fx| fx.fx_volatility_haircut_bps)
+                .unwrap_or(0);
+            let effective_weight = base_weight.saturating_sub(haircut);
+            total_collateral_weighted += mul_div(deposit_usd, effective_weight as i128, 10_000);
         }
 
         if user_borrow > 0 {
